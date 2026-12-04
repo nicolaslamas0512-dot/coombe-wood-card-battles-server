@@ -112,6 +112,13 @@ websocketServer.on('connection', (socket) => {
       return;
     }
 
+    // This makes the in-game quit button immediately count as leaving. The
+    // close handler below remains as a backup for closing a tab or app.
+    if (message.type === 'leave_room') {
+      leaveRoom(socket);
+      return;
+    }
+
     if (message.type === 'game_action' && socket.roomCode) {
       const room = rooms.get(socket.roomCode);
       const opponent = room && (room.host === socket ? room.guest : room.host);
@@ -134,6 +141,31 @@ websocketServer.on('connection', (socket) => {
       // A normal attack can trigger chance-based card effects. Give both game
       // clients one shared seed before they resolve those effects locally.
       if (room && message.action && message.action.type === 'normal_attack') {
+        if (message.action.team !== seat) return;
+        const resolvedAction = {
+          ...message.action,
+          seed: Math.floor(Math.random() * 2147483646) + 1,
+        };
+        send(room.host, { type: 'opponent_action', action: resolvedAction });
+        if (room.guest) send(room.guest, { type: 'opponent_action', action: resolvedAction });
+        return;
+      }
+
+      // Weak and strong abilities can have chance-based effects too. Send one
+      // shared seed to both boards before either client resolves the ability.
+      if (room && message.action && message.action.type === 'ability_action') {
+        if (message.action.team !== seat) return;
+        if (!['WEAK ABILITY', 'STRONG ABILITY'].includes(message.action.ability)) return;
+        const resolvedAction = {
+          ...message.action,
+          seed: Math.floor(Math.random() * 2147483646) + 1,
+        };
+        send(room.host, { type: 'opponent_action', action: resolvedAction });
+        if (room.guest) send(room.guest, { type: 'opponent_action', action: resolvedAction });
+        return;
+      }
+
+      if (room && message.action && message.action.type === 'ability_option') {
         if (message.action.team !== seat) return;
         const resolvedAction = {
           ...message.action,
