@@ -176,6 +176,22 @@ websocketServer.on('connection', (socket) => {
         return;
       }
 
+      // Buff cards can directly change stats, start a dice roll, or open a
+      // follow-up choice. Both clients receive one shared seed before the
+      // card effect starts so chance-based buff effects stay identical.
+      if (room && message.action && message.action.type === 'buff_action') {
+        if (message.action.team !== seat) return;
+        const buffIndex = Number(message.action.buff_index);
+        if (!Number.isInteger(buffIndex) || buffIndex < 0 || buffIndex > 3) return;
+        const resolvedAction = {
+          ...message.action,
+          seed: Math.floor(Math.random() * 2147483646) + 1,
+        };
+        send(room.host, { type: 'opponent_action', action: resolvedAction });
+        if (room.guest) send(room.guest, { type: 'opponent_action', action: resolvedAction });
+        return;
+      }
+
       if (opponent) send(opponent, { type: 'opponent_action', action: message.action });
     }
   });
