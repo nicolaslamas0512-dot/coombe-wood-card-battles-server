@@ -1,0 +1,12 @@
+{
+  "name": "coombe-wood-card-battles-server",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Room server for Coombe Wood Card Battles.",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
