@@ -117,7 +117,6 @@ async function removeUnfinishedUser(userId) {
     method: 'DELETE',
     headers: {
       apikey: supabaseServiceRoleKey,
-      Authorization: `Bearer ${supabaseServiceRoleKey}`,
     },
   });
 }
@@ -136,7 +135,7 @@ async function createAccount(payload) {
 
   const existingResponse = await fetch(
     `${supabaseUrl}/rest/v1/player_profiles?select=id&display_name_key=eq.${encodeURIComponent(name.displayNameKey)}&limit=1`,
-    { headers: { apikey: supabaseServiceRoleKey, Authorization: `Bearer ${supabaseServiceRoleKey}` } },
+    { headers: { apikey: supabaseServiceRoleKey } },
   );
   if (!existingResponse.ok) {
     return { status: 503, body: { message: 'NAME CHECK IS UNAVAILABLE. TRY AGAIN.' } };
@@ -164,7 +163,6 @@ async function createAccount(payload) {
     method: 'POST',
     headers: {
       apikey: supabaseServiceRoleKey,
-      Authorization: `Bearer ${supabaseServiceRoleKey}`,
       'Content-Type': 'application/json',
       Prefer: 'return=minimal',
     },
@@ -201,7 +199,6 @@ async function verifyAccessToken(accessToken) {
       {
         headers: {
           apikey: supabaseServiceRoleKey,
-          Authorization: `Bearer ${supabaseServiceRoleKey}`,
         },
       },
     );
