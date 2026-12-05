@@ -2,6 +2,8 @@ const http = require('http');
 const { WebSocketServer } = require('ws');
 
 const port = Number(process.env.PORT || 8080);
+const supabaseUrl = 'https://wxrasylifwaligmchoko.supabase.co';
+const supabasePublishableKey = 'sb_publishable_xtYRd8LUgrsC5mDYAtSvlA_8bkh3c6_';
 const rooms = new Map();
 const roomCharacters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const characterIds = [
@@ -31,6 +33,26 @@ function shuffled(values) {
     [result[index], result[otherIndex]] = [result[otherIndex], result[index]];
   }
   return result;
+}
+
+async function verifyAccessToken(accessToken) {
+  if (typeof accessToken !== 'string' || !accessToken) return null;
+  try {
+    const response = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      headers: {
+        apikey: supabasePublishableKey,
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+    if (!response.ok) return null;
+    const user = await response.json();
+    const displayName = String(
+      user?.user_metadata?.display_name || user?.email?.split('@')[0] || 'Player',
+    ).trim().slice(0, 18);
+    return { id: String(user.id), displayName: displayName || 'Player' };
+  } catch {
+    return null;
+  }
 }
 
 function createInitialMatchState() {
@@ -69,13 +91,33 @@ const websocketServer = new WebSocketServer({ server });
 
 websocketServer.on('connection', (socket) => {
   socket.roomCode = null;
+  socket.account = null;
 
-  socket.on('message', (rawMessage) => {
+  socket.on('message', async (rawMessage) => {
     let message;
     try {
       message = JSON.parse(rawMessage.toString());
     } catch {
       send(socket, { type: 'room_error', message: 'INVALID SERVER MESSAGE' });
+      return;
+    }
+
+    if (message.type === 'authenticate') {
+      const account = await verifyAccessToken(message.access_token);
+      if (!account) {
+        send(socket, { type: 'auth_error', message: 'ACCOUNT SESSION EXPIRED' });
+        return;
+      }
+      socket.account = account;
+      send(socket, {
+        type: 'authenticated',
+        account: { id: account.id, display_name: account.displayName },
+      });
+      return;
+    }
+
+    if (!socket.account) {
+      send(socket, { type: 'auth_error', message: 'SIGN IN REQUIRED' });
       return;
     }
 
@@ -95,7 +137,7 @@ websocketServer.on('connection', (socket) => {
         send(socket, { type: 'room_error', message: 'ROOM NOT FOUND' });
         return;
       }
-      if (room.host === socket) {
+      if (room.host === socket || room.host.account?.id === socket.account.id) {
         send(socket, { type: 'room_error', message: 'YOU CANNOT JOIN YOUR OWN ROOM' });
         return;
       }
@@ -107,8 +149,12 @@ websocketServer.on('connection', (socket) => {
       room.guest = socket;
       socket.roomCode = roomCode;
       room.matchState = createInitialMatchState();
-      send(room.host, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 1', state: room.matchState });
-      send(socket, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 2', state: room.matchState });
+      const players = {
+        'PLAYER 1': room.host.account?.displayName || 'Player 1',
+        'PLAYER 2': socket.account?.displayName || 'Player 2',
+      };
+      send(room.host, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 1', state: room.matchState, players });
+      send(socket, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 2', state: room.matchState, players });
       return;
     }
 
