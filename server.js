@@ -4,12 +4,20 @@ const { WebSocketServer } = require('ws');
 const port = Number(process.env.PORT || 8080);
 const supabaseUrl = 'https://wxrasylifwaligmchoko.supabase.co';
 const supabasePublishableKey = 'sb_publishable_xtYRd8LUgrsC5mDYAtSvlA_8bkh3c6_';
+const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const rooms = new Map();
 const roomCharacters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const characterIds = [
   'nicolas', 'jacob', 'tobias', 'rufus', 'vedant', 'kesavan', 'enes', 'zain',
   'elizabeth', 'hetty', 'katie', 'lucas', 'joshua', 'ronnie', 'suhaib', 'lorenzo',
   'hunter', 'jayden', 'daniel', 'blaik', 'jared', 'lapyan', 'hamid', 'rico', 'mr_gosling',
+];
+// This list deliberately contains only words that should never be accepted
+// in a player name. Add any extra terms here whenever the community needs it.
+const prohibitedNameFragments = [
+  'fuck', 'shit', 'bitch', 'cunt', 'dick', 'cock', 'pussy', 'asshole',
+  'bastard', 'whore', 'slut', 'nigger', 'faggot', 'kike', 'spic', 'chink',
+  'tranny', 'retard',
 ];
 
 function send(socket, message) {
@@ -35,8 +43,126 @@ function shuffled(values) {
   return result;
 }
 
+function normaliseName(value) {
+  return String(value || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/0/g, 'o')
+    .replace(/[1!|]/g, 'i')
+    .replace(/3/g, 'e')
+    .replace(/4/g, 'a')
+    .replace(/5/g, 's')
+    .replace(/7/g, 't')
+    .replace(/(.)\1{2,}/g, '$1$1')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function validateDisplayName(value) {
+  const displayName = String(value || '').trim().replace(/\s+/g, ' ');
+  if (displayName.length < 3 || displayName.length > 18) {
+    return { error: 'DISPLAY NAME MUST BE 3 TO 18 CHARACTERS' };
+  }
+  if (!/^[A-Za-z0-9 _-]+$/.test(displayName)) {
+    return { error: 'USE LETTERS, NUMBERS, SPACES, _ OR - ONLY' };
+  }
+  const displayNameKey = normaliseName(displayName);
+  if (prohibitedNameFragments.some((fragment) => displayNameKey.includes(fragment))) {
+    return { error: 'THAT DISPLAY NAME IS NOT ALLOWED' };
+  }
+  return { displayName, displayNameKey };
+}
+
+async function readRequestJson(request) {
+  let body = '';
+  for await (const chunk of request) {
+    body += chunk;
+    if (body.length > 8192) throw new Error('REQUEST TOO LARGE');
+  }
+  return JSON.parse(body || '{}');
+}
+
+function sendHttp(response, statusCode, payload) {
+  response.writeHead(statusCode, { 'Content-Type': 'application/json' });
+  response.end(JSON.stringify(payload));
+}
+
+async function removeUnfinishedUser(userId) {
+  if (!supabaseServiceRoleKey || !userId) return;
+  await fetch(`${supabaseUrl}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+    method: 'DELETE',
+    headers: {
+      apikey: supabaseServiceRoleKey,
+      Authorization: `Bearer ${supabaseServiceRoleKey}`,
+    },
+  });
+}
+
+async function createAccount(payload) {
+	const name = validateDisplayName(payload.display_name);
+	if (name.error) return { status: 400, body: { message: name.error } };
+  if (!supabaseServiceRoleKey) {
+    return { status: 503, body: { message: 'ACCOUNT SIGN-UP IS BEING CONFIGURED. TRY AGAIN SOON.' } };
+  }
+  const email = String(payload.email || '').trim();
+  const password = String(payload.password || '');
+  if (!email || password.length < 6) {
+    return { status: 400, body: { message: 'ENTER AN EMAIL AND A 6+ CHARACTER PASSWORD' } };
+  }
+
+  const existingResponse = await fetch(
+    `${supabaseUrl}/rest/v1/player_profiles?select=id&display_name_key=eq.${encodeURIComponent(name.displayNameKey)}&limit=1`,
+    { headers: { apikey: supabaseServiceRoleKey, Authorization: `Bearer ${supabaseServiceRoleKey}` } },
+  );
+  if (!existingResponse.ok) {
+    return { status: 503, body: { message: 'NAME CHECK IS UNAVAILABLE. TRY AGAIN.' } };
+  }
+  const existingProfiles = await existingResponse.json();
+  if (Array.isArray(existingProfiles) && existingProfiles.length > 0) {
+    return { status: 409, body: { message: 'THAT DISPLAY NAME IS ALREADY TAKEN' } };
+  }
+
+  const signUpResponse = await fetch(`${supabaseUrl}/auth/v1/signup`, {
+    method: 'POST',
+    headers: { apikey: supabasePublishableKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email,
+      password,
+      data: { display_name: name.displayName },
+    }),
+  });
+  const signUpBody = await signUpResponse.json().catch(() => ({}));
+  if (!signUpResponse.ok || !signUpBody?.user?.id) {
+    return { status: signUpResponse.status || 400, body: signUpBody };
+  }
+
+  const profileResponse = await fetch(`${supabaseUrl}/rest/v1/player_profiles`, {
+    method: 'POST',
+    headers: {
+      apikey: supabaseServiceRoleKey,
+      Authorization: `Bearer ${supabaseServiceRoleKey}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal',
+    },
+    body: JSON.stringify({
+      id: signUpBody.user.id,
+      display_name: name.displayName,
+      display_name_key: name.displayNameKey,
+    }),
+  });
+  if (!profileResponse.ok) {
+    await removeUnfinishedUser(signUpBody.user.id);
+    const profileError = await profileResponse.json().catch(() => ({}));
+    if (profileError.code === '23505') {
+      return { status: 409, body: { message: 'THAT DISPLAY NAME IS ALREADY TAKEN' } };
+    }
+    return { status: 503, body: { message: 'COULD NOT SAVE DISPLAY NAME. TRY AGAIN.' } };
+  }
+  return { status: 200, body: signUpBody };
+}
+
 async function verifyAccessToken(accessToken) {
-  if (typeof accessToken !== 'string' || !accessToken) return null;
+  if (typeof accessToken !== 'string' || !accessToken || !supabaseServiceRoleKey) return null;
   try {
     const response = await fetch(`${supabaseUrl}/auth/v1/user`, {
       headers: {
@@ -46,10 +172,20 @@ async function verifyAccessToken(accessToken) {
     });
     if (!response.ok) return null;
     const user = await response.json();
-    const displayName = String(
-      user?.user_metadata?.display_name || user?.email?.split('@')[0] || 'Player',
-    ).trim().slice(0, 18);
-    return { id: String(user.id), displayName: displayName || 'Player' };
+    const profileResponse = await fetch(
+      `${supabaseUrl}/rest/v1/player_profiles?select=display_name&id=eq.${encodeURIComponent(user.id)}&limit=1`,
+      {
+        headers: {
+          apikey: supabaseServiceRoleKey,
+          Authorization: `Bearer ${supabaseServiceRoleKey}`,
+        },
+      },
+    );
+    if (!profileResponse.ok) return null;
+    const profiles = await profileResponse.json();
+    const displayName = String(profiles?.[0]?.display_name || '').trim();
+    if (!displayName) return null;
+    return { id: String(user.id), displayName };
   } catch {
     return null;
   }
@@ -82,9 +218,26 @@ function leaveRoom(socket) {
   socket.roomCode = null;
 }
 
-const server = http.createServer((request, response) => {
-  response.writeHead(200, { 'Content-Type': 'application/json' });
-  response.end(JSON.stringify({ status: 'ok', rooms: rooms.size }));
+const server = http.createServer(async (request, response) => {
+  response.setHeader('Access-Control-Allow-Origin', '*');
+  response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  response.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  if (request.method === 'OPTIONS') {
+    response.writeHead(204);
+    response.end();
+    return;
+  }
+  const path = new URL(request.url, 'http://localhost').pathname;
+  if (request.method === 'POST' && path === '/signup') {
+    try {
+      const result = await createAccount(await readRequestJson(request));
+      sendHttp(response, result.status, result.body);
+    } catch {
+      sendHttp(response, 400, { message: 'INVALID ACCOUNT REQUEST' });
+    }
+    return;
+  }
+  sendHttp(response, 200, { status: 'ok', rooms: rooms.size });
 });
 
 const websocketServer = new WebSocketServer({ server });
