@@ -87,6 +87,30 @@ function sendHttp(response, statusCode, payload) {
   response.end(JSON.stringify(payload));
 }
 
+function sendHtml(response, statusCode, html) {
+  response.writeHead(statusCode, { 'Content-Type': 'text/html; charset=utf-8' });
+  response.end(html);
+}
+
+function passwordResetPage() {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coombe Wood Card Battles — Reset password</title>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#101014;color:#e0b62f;font-family:Arial,sans-serif}
+  main{width:min(420px,calc(100% - 48px));padding:36px;background:#19191d;text-align:center}
+  h1{font-size:27px;margin:0 0 12px}p{color:#c9c9d0;line-height:1.45}input,button{box-sizing:border-box;width:100%;padding:14px;margin-top:12px;font-size:16px}button{background:#24232c;border:1px solid #3a3730;color:#e0b62f;cursor:pointer}#status{min-height:24px;margin-top:18px;color:#c9c9d0}
+</style></head><body><main>
+<h1>CHOOSE A NEW PASSWORD</h1><p>Use at least 6 characters.</p>
+<form id="reset-form"><input id="password" type="password" minlength="6" placeholder="New password" required><input id="confirm" type="password" minlength="6" placeholder="Confirm new password" required><button>UPDATE PASSWORD</button></form>
+<p id="status"></p></main><script>
+const token=new URLSearchParams(location.hash.slice(1)).get('access_token');
+const status=document.getElementById('status');
+if(!token){status.textContent='This reset link is missing or has expired. Request another one from the game.';document.querySelector('button').disabled=true;}
+document.getElementById('reset-form').addEventListener('submit',async(event)=>{event.preventDefault();const password=document.getElementById('password').value;const confirm=document.getElementById('confirm').value;if(password!==confirm){status.textContent='The passwords do not match.';return;}status.textContent='Updating password...';try{const response=await fetch('${supabaseUrl}/auth/v1/user',{method:'PUT',headers:{apikey:'${supabasePublishableKey}',Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({password})});const body=await response.json().catch(()=>({}));if(!response.ok)throw new Error(body.message||body.msg||'Could not update password.');status.textContent='Password updated. You can close this page and sign in to the game.';history.replaceState(null,'',location.pathname);}catch(error){status.textContent=error.message||'Could not update password. Try another reset link.';}});
+</script></body></html>`;
+}
+
 async function removeUnfinishedUser(userId) {
   if (!supabaseServiceRoleKey || !userId) return;
   await fetch(`${supabaseUrl}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
@@ -228,6 +252,10 @@ const server = http.createServer(async (request, response) => {
     return;
   }
   const path = new URL(request.url, 'http://localhost').pathname;
+  if (request.method === 'GET' && path === '/reset-password') {
+    sendHtml(response, 200, passwordResetPage());
+    return;
+  }
   if (request.method === 'POST' && path === '/signup') {
     try {
       const result = await createAccount(await readRequestJson(request));
