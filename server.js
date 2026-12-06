@@ -223,6 +223,18 @@ function createInitialMatchState() {
   };
 }
 
+function roomPlayers(room) {
+  return {
+    'PLAYER 1': room.host.account?.displayName || 'Player 1',
+    'PLAYER 2': room.guest.account?.displayName || 'Player 2',
+  };
+}
+
+function sendToRoom(room, message) {
+  send(room.host, message);
+  send(room.guest, message);
+}
+
 function leaveRoom(socket) {
   if (!socket.roomCode) return;
   const room = rooms.get(socket.roomCode);
@@ -327,10 +339,8 @@ websocketServer.on('connection', (socket) => {
       room.guest = socket;
       socket.roomCode = roomCode;
       room.matchState = createInitialMatchState();
-      const players = {
-        'PLAYER 1': room.host.account?.displayName || 'Player 1',
-        'PLAYER 2': socket.account?.displayName || 'Player 2',
-      };
+      room.rematchVotes = new Set();
+      const players = roomPlayers(room);
       send(room.host, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 1', state: room.matchState, players });
       send(socket, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 2', state: room.matchState, players });
       return;
@@ -340,6 +350,41 @@ websocketServer.on('connection', (socket) => {
     // close handler below remains as a backup for closing a tab or app.
     if (message.type === 'leave_room') {
       leaveRoom(socket);
+      return;
+    }
+
+    if (message.type === 'chat_message' && socket.roomCode) {
+      const room = rooms.get(socket.roomCode);
+      if (!room || !room.host || !room.guest) return;
+      const text = String(message.text || '').trim().replace(/\s+/g, ' ');
+      if (!text || text.length > 180) return;
+      const seat = room.host === socket ? 'PLAYER 1' : room.guest === socket ? 'PLAYER 2' : '';
+      if (!seat) return;
+      sendToRoom(room, {
+        type: 'chat_message',
+        seat,
+        sender: socket.account.displayName,
+        text,
+      });
+      return;
+    }
+
+    if (message.type === 'request_rematch' && socket.roomCode) {
+      const room = rooms.get(socket.roomCode);
+      if (!room || !room.host || !room.guest) return;
+      const seat = room.host === socket ? 'PLAYER 1' : room.guest === socket ? 'PLAYER 2' : '';
+      if (!seat) return;
+      if (!room.rematchVotes) room.rematchVotes = new Set();
+      room.rematchVotes.add(seat);
+      if (room.rematchVotes.size < 2) {
+        sendToRoom(room, { type: 'rematch_status', requested_by: seat });
+        return;
+      }
+      room.rematchVotes.clear();
+      room.matchState = createInitialMatchState();
+      const players = roomPlayers(room);
+      send(room.host, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 1', state: room.matchState, players });
+      send(room.guest, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 2', state: room.matchState, players });
       return;
     }
 
