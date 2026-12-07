@@ -243,6 +243,18 @@ function sendToRoom(room, message) {
   send(room.guest, message);
 }
 
+function startSync(room) {
+  room.syncId = (room.syncId || 0) + 1;
+  room.syncChecks = new Map();
+  return room.syncId;
+}
+
+function sendResolvedAction(room, action) {
+  const syncId = startSync(room);
+  sendToRoom(room, { type: 'opponent_action', action, sync_id: syncId });
+  return syncId;
+}
+
 function leaveRoom(socket) {
   if (!socket.roomCode) return;
   const room = rooms.get(socket.roomCode);
@@ -322,7 +334,7 @@ websocketServer.on('connection', (socket) => {
     if (message.type === 'create_room') {
       leaveRoom(socket);
       const roomCode = makeRoomCode();
-      rooms.set(roomCode, { host: socket, guest: null });
+      rooms.set(roomCode, { host: socket, guest: null, syncId: 0, syncChecks: new Map() });
       socket.roomCode = roomCode;
       send(socket, { type: 'room_created', room_code: roomCode });
       return;
@@ -349,6 +361,8 @@ websocketServer.on('connection', (socket) => {
       room.matchState = createInitialMatchState();
       room.rematchVotes = new Set();
       room.forcedNextRoll = 0;
+      room.syncId = 0;
+      room.syncChecks = new Map();
       const players = roomPlayers(room);
       send(room.host, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 1', state: room.matchState, players });
       send(socket, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 2', state: room.matchState, players });
@@ -392,9 +406,38 @@ websocketServer.on('connection', (socket) => {
       room.rematchVotes.clear();
       room.matchState = createInitialMatchState();
       room.forcedNextRoll = 0;
+      room.syncId = 0;
+      room.syncChecks = new Map();
       const players = roomPlayers(room);
       send(room.host, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 1', state: room.matchState, players });
       send(room.guest, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 2', state: room.matchState, players });
+      return;
+    }
+
+    if (message.type === 'sync_check' && socket.roomCode) {
+      const room = rooms.get(socket.roomCode);
+      const seat = room && (room.host === socket ? 'PLAYER 1' : room.guest === socket ? 'PLAYER 2' : '');
+      const syncId = Number(message.sync_id);
+      const checksum = String(message.checksum || '');
+      if (!room || !room.host || !room.guest || !seat || syncId !== room.syncId || !checksum) return;
+      room.syncChecks.set(seat, checksum);
+      if (room.syncChecks.size < 2) return;
+      if (room.syncChecks.get('PLAYER 1') === room.syncChecks.get('PLAYER 2')) {
+        sendToRoom(room, { type: 'sync_resolved', sync_id: syncId });
+      } else {
+        room.syncChecks = new Map();
+        send(room.host, { type: 'sync_request_snapshot', sync_id: syncId });
+        send(room.guest, { type: 'sync_waiting_for_snapshot', sync_id: syncId });
+      }
+      return;
+    }
+
+    if (message.type === 'sync_snapshot' && socket.roomCode) {
+      const room = rooms.get(socket.roomCode);
+      const syncId = Number(message.sync_id);
+      if (!room || room.host !== socket || !room.guest || syncId !== room.syncId || typeof message.snapshot !== 'object' || message.snapshot === null) return;
+      room.syncChecks = new Map();
+      sendToRoom(room, { type: 'sync_snapshot', sync_id: syncId, snapshot: message.snapshot });
       return;
     }
 
@@ -423,7 +466,8 @@ websocketServer.on('connection', (socket) => {
           resolvedAction.position = position;
           resolvedAction.team = team;
         }
-        sendToRoom(room, { type: 'debug_action', action: resolvedAction });
+        const syncId = startSync(room);
+        sendToRoom(room, { type: 'debug_action', action: resolvedAction, sync_id: syncId });
         return;
       }
 
@@ -435,6 +479,7 @@ websocketServer.on('connection', (socket) => {
           type: 'roll_result',
           roller: seat,
           value: room.forcedNextRoll || (Math.floor(Math.random() * 20) + 1),
+          sync_id: startSync(room),
         };
         room.forcedNextRoll = 0;
         send(room.host, rollResult);
@@ -450,8 +495,7 @@ websocketServer.on('connection', (socket) => {
           ...message.action,
           seed: Math.floor(Math.random() * 2147483646) + 1,
         };
-        send(room.host, { type: 'opponent_action', action: resolvedAction });
-        if (room.guest) send(room.guest, { type: 'opponent_action', action: resolvedAction });
+        sendResolvedAction(room, resolvedAction);
         return;
       }
 
@@ -464,8 +508,7 @@ websocketServer.on('connection', (socket) => {
           ...message.action,
           seed: Math.floor(Math.random() * 2147483646) + 1,
         };
-        send(room.host, { type: 'opponent_action', action: resolvedAction });
-        if (room.guest) send(room.guest, { type: 'opponent_action', action: resolvedAction });
+        sendResolvedAction(room, resolvedAction);
         return;
       }
 
@@ -475,8 +518,7 @@ websocketServer.on('connection', (socket) => {
           ...message.action,
           seed: Math.floor(Math.random() * 2147483646) + 1,
         };
-        send(room.host, { type: 'opponent_action', action: resolvedAction });
-        if (room.guest) send(room.guest, { type: 'opponent_action', action: resolvedAction });
+        sendResolvedAction(room, resolvedAction);
         return;
       }
 
@@ -491,12 +533,15 @@ websocketServer.on('connection', (socket) => {
           ...message.action,
           seed: Math.floor(Math.random() * 2147483646) + 1,
         };
-        send(room.host, { type: 'opponent_action', action: resolvedAction });
-        if (room.guest) send(room.guest, { type: 'opponent_action', action: resolvedAction });
+        sendResolvedAction(room, resolvedAction);
         return;
       }
 
-      if (opponent) send(opponent, { type: 'opponent_action', action: message.action });
+      if (room && seat) {
+        const syncId = startSync(room);
+        if (opponent) send(opponent, { type: 'opponent_action', action: message.action, sync_id: syncId });
+        send(socket, { type: 'sync_trigger', sync_id: syncId });
+      }
     }
   });
 
