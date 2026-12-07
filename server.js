@@ -323,12 +323,47 @@ function sendResolvedAction(room, action) {
   return syncId;
 }
 
+async function recordOnlineMatch(room, winnerSeat, finishReason = 'match') {
+  if (!room || room.resultRecorded || !room.host || !room.guest) return false;
+  const loserSeat = winnerSeat === 'PLAYER 1' ? 'PLAYER 2' : 'PLAYER 1';
+  const winner = winnerSeat === 'PLAYER 1' ? room.host : room.guest;
+  const loser = loserSeat === 'PLAYER 1' ? room.host : room.guest;
+  if (!winner?.account?.id || !loser?.account?.id || winner.account.id === loser.account.id) return false;
+
+  // Mark before the request so duplicate game-over messages can never grant
+  // extra wins. The database function increments both profiles together.
+  room.resultRecorded = true;
+  try {
+    const response = await fetch(`${supabaseUrl}/rest/v1/rpc/record_online_match`, {
+      method: 'POST',
+      headers: {
+        apikey: supabaseServiceRoleKey,
+        Authorization: `Bearer ${supabaseServiceRoleKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ winner_id: winner.account.id, loser_id: loser.account.id }),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    sendToRoom(room, { type: 'match_result_saved', winner_seat: winnerSeat, finish_reason: finishReason });
+    return true;
+  } catch (error) {
+    console.error('Could not record online match:', error.message || error);
+    sendToRoom(room, { type: 'match_result_error' });
+    return false;
+  }
+}
+
 function leaveRoom(socket) {
   if (!socket.roomCode) return;
   const room = rooms.get(socket.roomCode);
   if (!room) return;
 
+  const leavingSeat = room.host === socket ? 'PLAYER 1' : 'PLAYER 2';
+  const opponentSeat = leavingSeat === 'PLAYER 1' ? 'PLAYER 2' : 'PLAYER 1';
   const opponent = room.host === socket ? room.guest : room.host;
+  if (opponent && room.matchLive && !room.resultRecorded) {
+    void recordOnlineMatch(room, opponentSeat, 'disconnect');
+  }
   if (opponent) send(opponent, { type: 'opponent_left' });
 
   if (room.host === socket || !room.host || room.host.readyState !== room.host.OPEN) {
@@ -359,6 +394,25 @@ const server = http.createServer(async (request, response) => {
       sendHttp(response, result.status, result.body);
     } catch {
       sendHttp(response, 400, { message: 'INVALID ACCOUNT REQUEST' });
+    }
+    return;
+  }
+  if (request.method === 'GET' && path === '/leaderboard') {
+    if (!supabaseServiceRoleKey) {
+      sendHttp(response, 503, { message: 'LEADERBOARD IS BEING CONFIGURED. TRY AGAIN SOON.' });
+      return;
+    }
+    try {
+      const leaderboardResponse = await fetch(
+        `${supabaseUrl}/rest/v1/player_profiles?select=display_name,online_wins,online_losses,coins&online_wins=gt.0&order=online_wins.desc,online_losses.asc,display_name.asc&limit=50`,
+        { headers: { apikey: supabaseServiceRoleKey, Authorization: `Bearer ${supabaseServiceRoleKey}` } },
+      );
+      if (!leaderboardResponse.ok) throw new Error(await leaderboardResponse.text());
+      const entries = await leaderboardResponse.json();
+      sendHttp(response, 200, { entries: Array.isArray(entries) ? entries : [] });
+    } catch (error) {
+      console.error('Could not load leaderboard:', error.message || error);
+      sendHttp(response, 503, { message: 'LEADERBOARD IS UNAVAILABLE. TRY AGAIN SOON.' });
     }
     return;
   }
@@ -402,7 +456,7 @@ websocketServer.on('connection', (socket) => {
     if (message.type === 'create_room') {
       leaveRoom(socket);
       const roomCode = makeRoomCode();
-      rooms.set(roomCode, { host: socket, guest: null, syncId: 0, syncChecks: new Map() });
+      rooms.set(roomCode, { host: socket, guest: null, syncId: 0, syncChecks: new Map(), matchLive: false, resultRecorded: false, resultReports: new Map() });
       socket.roomCode = roomCode;
       send(socket, { type: 'room_created', room_code: roomCode });
       return;
@@ -431,6 +485,9 @@ websocketServer.on('connection', (socket) => {
       room.forcedNextRoll = 0;
       room.syncId = 0;
       room.syncChecks = new Map();
+      room.matchLive = false;
+      room.resultRecorded = false;
+      room.resultReports = new Map();
       const players = roomPlayers(room);
       send(room.host, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 1', state: room.matchState, players });
       send(socket, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 2', state: room.matchState, players });
@@ -441,6 +498,31 @@ websocketServer.on('connection', (socket) => {
     // close handler below remains as a backup for closing a tab or app.
     if (message.type === 'leave_room') {
       leaveRoom(socket);
+      return;
+    }
+
+    if (message.type === 'match_live' && socket.roomCode) {
+      const room = rooms.get(socket.roomCode);
+      if (room && room.host && room.guest && !room.resultRecorded) room.matchLive = true;
+      return;
+    }
+
+    if (message.type === 'match_finished' && socket.roomCode) {
+      const room = rooms.get(socket.roomCode);
+      const seat = room && (room.host === socket ? 'PLAYER 1' : room.guest === socket ? 'PLAYER 2' : '');
+      const winnerSeat = String(message.winner_seat || '');
+      if (!room || !room.host || !room.guest || !seat || !room.matchLive || room.resultRecorded || !['PLAYER 1', 'PLAYER 2'].includes(winnerSeat)) return;
+      if (!room.resultReports) room.resultReports = new Map();
+      room.resultReports.set(seat, winnerSeat);
+      if (room.resultReports.size < 2) return;
+      const hostWinner = room.resultReports.get('PLAYER 1');
+      const guestWinner = room.resultReports.get('PLAYER 2');
+      if (hostWinner !== guestWinner) {
+        room.resultReports = new Map();
+        sendToRoom(room, { type: 'match_result_error' });
+        return;
+      }
+      await recordOnlineMatch(room, hostWinner, 'knockout');
       return;
     }
 
@@ -476,6 +558,9 @@ websocketServer.on('connection', (socket) => {
       room.forcedNextRoll = 0;
       room.syncId = 0;
       room.syncChecks = new Map();
+      room.matchLive = false;
+      room.resultRecorded = false;
+      room.resultReports = new Map();
       const players = roomPlayers(room);
       send(room.host, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 1', state: room.matchState, players });
       send(room.guest, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 2', state: room.matchState, players });
