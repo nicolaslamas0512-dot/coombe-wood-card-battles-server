@@ -265,7 +265,7 @@ async function verifyAccessToken(accessToken) {
     if (!response.ok) return null;
     const user = await response.json();
     const profileResponse = await fetch(
-      `${supabaseUrl}/rest/v1/player_profiles?select=display_name&id=eq.${encodeURIComponent(user.id)}&limit=1`,
+      `${supabaseUrl}/rest/v1/player_profiles?select=display_name,coins&id=eq.${encodeURIComponent(user.id)}&limit=1`,
       {
         headers: {
           apikey: supabaseServiceRoleKey,
@@ -275,6 +275,7 @@ async function verifyAccessToken(accessToken) {
     if (!profileResponse.ok) return null;
     const profiles = await profileResponse.json();
     let displayName = String(profiles?.[0]?.display_name || '').trim();
+    let coins = Number(profiles?.[0]?.coins || 0);
     // Accounts created before player profiles were added should not be locked
     // out of online play. Create their one missing profile the first time they
     // connect, using the display name stored by Supabase at sign-up.
@@ -299,12 +300,14 @@ async function verifyAccessToken(accessToken) {
       });
       if (!createProfileResponse.ok) return null;
       displayName = name.displayName;
+      coins = 0;
     }
     if (!displayName) return null;
     const email = String(user.email || '').trim().toLowerCase();
     return {
       id: String(user.id),
       displayName,
+      coins: Number.isFinite(coins) ? coins : 0,
       isDeveloper: Boolean(developerAccountEmail && email === developerAccountEmail),
     };
   } catch {
@@ -369,7 +372,13 @@ async function recordOnlineMatch(room, winnerSeat, finishReason = 'match') {
       body: JSON.stringify({ winner_id: winner.account.id, loser_id: loser.account.id }),
     });
     if (!response.ok) throw new Error(await response.text());
-    sendToRoom(room, { type: 'match_result_saved', winner_seat: winnerSeat, finish_reason: finishReason });
+    sendToRoom(room, {
+      type: 'match_result_saved',
+      winner_seat: winnerSeat,
+      finish_reason: finishReason,
+      winner_coins: 100,
+      loser_coins: 25,
+    });
     return true;
   } catch (error) {
     console.error('Could not record online match:', error.message || error);
@@ -402,7 +411,7 @@ function leaveRoom(socket) {
 const server = http.createServer(async (request, response) => {
   response.setHeader('Access-Control-Allow-Origin', '*');
   response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  response.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  response.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   if (request.method === 'OPTIONS') {
     response.writeHead(204);
     response.end();
@@ -420,6 +429,17 @@ const server = http.createServer(async (request, response) => {
     } catch {
       sendHttp(response, 400, { message: 'INVALID ACCOUNT REQUEST' });
     }
+    return;
+  }
+  if (request.method === 'GET' && path === '/profile') {
+    const authorization = String(request.headers.authorization || '');
+    const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+    const account = await verifyAccessToken(accessToken);
+    if (!account) {
+      sendHttp(response, 401, { message: 'ACCOUNT SESSION EXPIRED' });
+      return;
+    }
+    sendHttp(response, 200, { display_name: account.displayName, coins: account.coins });
     return;
   }
   if (request.method === 'GET' && path === '/leaderboard') {
@@ -468,7 +488,7 @@ websocketServer.on('connection', (socket) => {
       socket.account = account;
       send(socket, {
         type: 'authenticated',
-        account: { id: account.id, display_name: account.displayName, is_developer: account.isDeveloper },
+        account: { id: account.id, display_name: account.displayName, coins: account.coins, is_developer: account.isDeveloper },
       });
       return;
     }
