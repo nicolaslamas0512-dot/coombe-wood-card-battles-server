@@ -61,6 +61,73 @@ function normaliseName(value) {
     .replace(/[^a-z0-9]/g, '');
 }
 
+function compactSyncValue(value) {
+  if (value === undefined) return 'missing';
+  if (value === null) return 'none';
+  if (typeof value === 'boolean') return value ? 'on' : 'off';
+  const text = typeof value === 'string' ? value : String(value);
+  return text.length > 28 ? `${text.slice(0, 25)}...` : text;
+}
+
+function readableSyncField(field) {
+  return String(field || 'state').replace(/_/g, ' ');
+}
+
+function describeSyncPath(path, hostSnapshot, guestSnapshot, hostValue, guestValue) {
+  const root = path[0] || 'match state';
+  if (root === 'cards' && /^\d+$/.test(String(path[1] || ''))) {
+    const index = Number(path[1]);
+    const card = hostSnapshot.cards?.[index] || guestSnapshot.cards?.[index] || {};
+    const cardName = readableSyncField(card.character_id || 'card');
+    const position = card.position_number ? `, position ${card.position_number}` : '';
+    const team = card.team ? ` (${card.team}${position})` : '';
+    return `${cardName}${team}: ${readableSyncField(path.slice(2).join(' '))} is ${compactSyncValue(hostValue)} vs ${compactSyncValue(guestValue)}`;
+  }
+  if (root === 'buffs' && /^\d+$/.test(String(path[1] || ''))) {
+    const index = Number(path[1]);
+    const buff = hostSnapshot.buffs?.[index] || guestSnapshot.buffs?.[index] || {};
+    const buffName = readableSyncField(buff.buff_character_id || 'buff card');
+    return `${buffName} buff: ${readableSyncField(path.slice(2).join(' '))} is ${compactSyncValue(hostValue)} vs ${compactSyncValue(guestValue)}`;
+  }
+  const labels = {
+    current_turn: 'current turn',
+    match_phase: 'current phase',
+    selected_attacker: 'selected attacker',
+    selected_target: 'selected target',
+    pending_damage: 'pending damage',
+    pending_attack_name: 'pending attack',
+    passive_choices: 'passive choices',
+  };
+  const label = labels[root] || readableSyncField(path.join(' '));
+  return `${label} is ${compactSyncValue(hostValue)} vs ${compactSyncValue(guestValue)}`;
+}
+
+function describeSyncDifferences(hostSnapshot, guestSnapshot) {
+  if (!hostSnapshot || !guestSnapshot) return ['the two game builds sent different sync data'];
+  const differences = [];
+  const ignored = new Set(['history_lines']);
+  const visit = (hostValue, guestValue, path) => {
+    if (differences.length >= 3 || ignored.has(path[0])) return;
+    const hostIsArray = Array.isArray(hostValue);
+    const guestIsArray = Array.isArray(guestValue);
+    if (hostIsArray || guestIsArray) {
+      const length = Math.max(hostIsArray ? hostValue.length : 0, guestIsArray ? guestValue.length : 0);
+      for (let index = 0; index < length && differences.length < 3; index += 1) visit(hostValue?.[index], guestValue?.[index], [...path, index]);
+      return;
+    }
+    const hostIsObject = hostValue && typeof hostValue === 'object';
+    const guestIsObject = guestValue && typeof guestValue === 'object';
+    if (hostIsObject || guestIsObject) {
+      const keys = new Set([...Object.keys(hostValue || {}), ...Object.keys(guestValue || {})]);
+      [...keys].sort().forEach((key) => visit(hostValue?.[key], guestValue?.[key], [...path, key]));
+      return;
+    }
+    if (hostValue !== guestValue) differences.push(describeSyncPath(path, hostSnapshot, guestSnapshot, hostValue, guestValue));
+  };
+  visit(hostSnapshot, guestSnapshot, []);
+  return differences.length ? differences : ['the match state differed'];
+}
+
 function validateDisplayName(value) {
   const displayName = String(value || '').trim().replace(/\s+/g, ' ');
   if (displayName.length < 3 || displayName.length > 18) {
@@ -246,6 +313,7 @@ function sendToRoom(room, message) {
 function startSync(room) {
   room.syncId = (room.syncId || 0) + 1;
   room.syncChecks = new Map();
+  room.syncDetails = [];
   return room.syncId;
 }
 
@@ -420,14 +488,21 @@ websocketServer.on('connection', (socket) => {
       const syncId = Number(message.sync_id);
       const checksum = String(message.checksum || '');
       if (!room || !room.host || !room.guest || !seat || syncId !== room.syncId || !checksum) return;
-      room.syncChecks.set(seat, checksum);
+      room.syncChecks.set(seat, {
+        checksum,
+        snapshot: message.snapshot && typeof message.snapshot === 'object' ? message.snapshot : null,
+      });
       if (room.syncChecks.size < 2) return;
-      if (room.syncChecks.get('PLAYER 1') === room.syncChecks.get('PLAYER 2')) {
+      const hostCheck = room.syncChecks.get('PLAYER 1');
+      const guestCheck = room.syncChecks.get('PLAYER 2');
+      if (hostCheck.checksum === guestCheck.checksum) {
         sendToRoom(room, { type: 'sync_resolved', sync_id: syncId });
       } else {
+        const details = describeSyncDifferences(hostCheck.snapshot, guestCheck.snapshot);
         room.syncChecks = new Map();
-        send(room.host, { type: 'sync_request_snapshot', sync_id: syncId });
-        send(room.guest, { type: 'sync_waiting_for_snapshot', sync_id: syncId });
+        room.syncDetails = details;
+        send(room.host, { type: 'sync_request_snapshot', sync_id: syncId, details });
+        send(room.guest, { type: 'sync_waiting_for_snapshot', sync_id: syncId, details });
       }
       return;
     }
@@ -437,7 +512,7 @@ websocketServer.on('connection', (socket) => {
       const syncId = Number(message.sync_id);
       if (!room || room.host !== socket || !room.guest || syncId !== room.syncId || typeof message.snapshot !== 'object' || message.snapshot === null) return;
       room.syncChecks = new Map();
-      sendToRoom(room, { type: 'sync_snapshot', sync_id: syncId, snapshot: message.snapshot });
+      sendToRoom(room, { type: 'sync_snapshot', sync_id: syncId, snapshot: message.snapshot, details: room.syncDetails || [] });
       return;
     }
 
