@@ -274,7 +274,32 @@ async function verifyAccessToken(accessToken) {
     );
     if (!profileResponse.ok) return null;
     const profiles = await profileResponse.json();
-    const displayName = String(profiles?.[0]?.display_name || '').trim();
+    let displayName = String(profiles?.[0]?.display_name || '').trim();
+    // Accounts created before player profiles were added should not be locked
+    // out of online play. Create their one missing profile the first time they
+    // connect, using the display name stored by Supabase at sign-up.
+    if (!displayName) {
+      const metadata = user.user_metadata && typeof user.user_metadata === 'object' ? user.user_metadata : {};
+      const fallbackName = String(metadata.display_name || String(user.email || '').split('@')[0] || '').trim();
+      const name = validateDisplayName(fallbackName);
+      if (name.error) return null;
+      const createProfileResponse = await fetch(`${supabaseUrl}/rest/v1/player_profiles`, {
+        method: 'POST',
+        headers: {
+          apikey: supabaseServiceRoleKey,
+          Authorization: `Bearer ${supabaseServiceRoleKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify({
+          id: String(user.id),
+          display_name: name.displayName,
+          display_name_key: name.displayNameKey,
+        }),
+      });
+      if (!createProfileResponse.ok) return null;
+      displayName = name.displayName;
+    }
     if (!displayName) return null;
     const email = String(user.email || '').trim().toLowerCase();
     return {
