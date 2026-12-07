@@ -5,6 +5,9 @@ const port = Number(process.env.PORT || 8080);
 const supabaseUrl = 'https://wxrasylifwaligmchoko.supabase.co';
 const supabasePublishableKey = 'sb_publishable_xtYRd8LUgrsC5mDYAtSvlA_8bkh3c6_';
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+// Keep this in Render's private environment variables rather than in this
+// public repository. Only this verified Supabase account may send debug tools.
+const developerAccountEmail = String(process.env.DEVELOPER_ACCOUNT_EMAIL || '').trim().toLowerCase();
 const rooms = new Map();
 const roomCharacters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const characterIds = [
@@ -206,7 +209,12 @@ async function verifyAccessToken(accessToken) {
     const profiles = await profileResponse.json();
     const displayName = String(profiles?.[0]?.display_name || '').trim();
     if (!displayName) return null;
-    return { id: String(user.id), displayName };
+    const email = String(user.email || '').trim().toLowerCase();
+    return {
+      id: String(user.id),
+      displayName,
+      isDeveloper: Boolean(developerAccountEmail && email === developerAccountEmail),
+    };
   } catch {
     return null;
   }
@@ -301,7 +309,7 @@ websocketServer.on('connection', (socket) => {
       socket.account = account;
       send(socket, {
         type: 'authenticated',
-        account: { id: account.id, display_name: account.displayName },
+        account: { id: account.id, display_name: account.displayName, is_developer: account.isDeveloper },
       });
       return;
     }
@@ -340,6 +348,7 @@ websocketServer.on('connection', (socket) => {
       socket.roomCode = roomCode;
       room.matchState = createInitialMatchState();
       room.rematchVotes = new Set();
+      room.forcedNextRoll = 0;
       const players = roomPlayers(room);
       send(room.host, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 1', state: room.matchState, players });
       send(socket, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 2', state: room.matchState, players });
@@ -382,6 +391,7 @@ websocketServer.on('connection', (socket) => {
       }
       room.rematchVotes.clear();
       room.matchState = createInitialMatchState();
+      room.forcedNextRoll = 0;
       const players = roomPlayers(room);
       send(room.host, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 1', state: room.matchState, players });
       send(room.guest, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 2', state: room.matchState, players });
@@ -393,6 +403,30 @@ websocketServer.on('connection', (socket) => {
       const opponent = room && (room.host === socket ? room.guest : room.host);
       const seat = room && (room.host === socket ? 'PLAYER 1' : 'PLAYER 2');
 
+      // Debug commands are server-authorized. A browser cannot give itself
+      // developer powers because the server checks the verified account.
+      if (room && message.action && message.action.type === 'debug_action') {
+        if (!socket.account?.isDeveloper) return;
+        const debugName = String(message.action.name || '');
+        if (!['force_roll', 'set_one_hp', 'skip_turn', 'start_knockout', 'knockout_card'].includes(debugName)) return;
+        const resolvedAction = { ...message.action, requested_by: seat };
+        if (debugName === 'force_roll') {
+          const value = Number(message.action.value);
+          if (!Number.isInteger(value) || value < 1 || value > 20) return;
+          room.forcedNextRoll = value;
+          resolvedAction.value = value;
+        }
+        if (debugName === 'knockout_card') {
+          const position = Number(message.action.position);
+          const team = String(message.action.team || '');
+          if (!Number.isInteger(position) || position < 1 || position > 4 || !['PLAYER 1', 'PLAYER 2'].includes(team)) return;
+          resolvedAction.position = position;
+          resolvedAction.team = team;
+        }
+        sendToRoom(room, { type: 'debug_action', action: resolvedAction });
+        return;
+      }
+
       // The server chooses dice results, then sends that same result to both
       // players. Neither client gets to decide its own roll.
       if (room && message.action && message.action.type === 'roll_request') {
@@ -400,8 +434,9 @@ websocketServer.on('connection', (socket) => {
         const rollResult = {
           type: 'roll_result',
           roller: seat,
-          value: Math.floor(Math.random() * 20) + 1,
+          value: room.forcedNextRoll || (Math.floor(Math.random() * 20) + 1),
         };
+        room.forcedNextRoll = 0;
         send(room.host, rollResult);
         if (room.guest) send(room.guest, rollResult);
         return;
