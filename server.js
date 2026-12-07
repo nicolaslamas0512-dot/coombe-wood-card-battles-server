@@ -537,6 +537,14 @@ websocketServer.on('connection', (socket) => {
         return;
       }
 
+      // Setup changes are already sent as a complete board arrangement. They
+      // happen repeatedly while cards are dragged, so they must not pause the
+      // match-state checker before a match has actually started.
+      if (room && message.action && message.action.type === 'setup_state') {
+        if (opponent) send(opponent, { type: 'opponent_action', action: message.action });
+        return;
+      }
+
       if (room && seat) {
         const syncId = startSync(room);
         if (opponent) send(opponent, { type: 'opponent_action', action: message.action, sync_id: syncId });
