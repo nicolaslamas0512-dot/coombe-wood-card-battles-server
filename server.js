@@ -214,6 +214,15 @@ function rollLootItem(ownedColours, ownedSubtitles) {
       if (roll < cursor) {
         rarity = candidateRarity;
         break;
+function rollLootItem() {
+  const roll = Math.random() * 100;
+  let cursor = 0;
+  let rarity = '';
+  for (const [candidateRarity, chance] of lootOdds) {
+    cursor += chance;
+    if (roll < cursor) {
+      rarity = candidateRarity;
+      break;
       }
     }
     if (!rarity) return null; // The remaining 3.9% intentionally awards nothing.
@@ -222,6 +231,9 @@ function rollLootItem(ownedColours, ownedSubtitles) {
     return { ...options[Math.floor(Math.random() * options.length)], rarity };
   }
   return null;
+  if (!rarity) return null; // The remaining 3.9% intentionally awards nothing.
+  const options = lootCatalog[rarity];
+  return { ...options[Math.floor(Math.random() * options.length)], rarity };
 }
 
 async function readRequestJson(request) {
@@ -560,11 +572,17 @@ const server = http.createServer(async (request, response) => {
         return;
       }
       const item = rollLootItem(current.owned_title_colours, current.owned_subtitles);
+      const item = rollLootItem();
       const nextColours = [...current.owned_title_colours];
       const nextSubtitles = [...current.owned_subtitles];
       if (item?.type === 'colour') nextColours.push(item.id);
       if (item?.type === 'subtitle') nextSubtitles.push(item.id);
       const nextCoins = current.coins - lootBoxCost;
+      const duplicate = Boolean(item && (item.type === 'colour' ? nextColours : nextSubtitles).includes(item.id));
+      if (item?.type === 'colour' && !duplicate) nextColours.push(item.id);
+      if (item?.type === 'subtitle' && !duplicate) nextSubtitles.push(item.id);
+      const duplicateRefund = duplicate ? 150 : 0;
+      const nextCoins = current.coins - lootBoxCost + duplicateRefund;
       const updateResponse = await fetch(`${supabaseUrl}/rest/v1/player_profiles?id=eq.${encodeURIComponent(account.id)}`, {
         method: 'PATCH',
         headers: {
@@ -579,6 +597,7 @@ const server = http.createServer(async (request, response) => {
       sendHttp(response, 200, {
         coins: nextCoins,
         result: item ? { ...item, status: 'item' } : { status: 'empty' },
+        result: item ? { ...item, status: duplicate ? 'duplicate' : 'item', refund: duplicateRefund } : { status: 'empty' },
         owned_title_colours: nextColours,
         owned_subtitles: nextSubtitles,
       });
