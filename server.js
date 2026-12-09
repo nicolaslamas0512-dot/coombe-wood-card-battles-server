@@ -83,6 +83,10 @@ const crateTypes = {
   title_basic: { category: 'subtitle', name: 'BASIC TITLE CRATE', cost: 500, odds: basicLootOdds },
   title_premium: { category: 'subtitle', name: 'PREMIUM TITLE CRATE', cost: 1000, odds: premiumLootOdds },
 };
+const allCosmeticIds = {
+  colours: [...new Set(Object.values(lootCatalog).flat().filter((item) => item.type === 'colour').map((item) => item.id))],
+  subtitles: [...new Set(Object.values(lootCatalog).flat().filter((item) => item.type === 'subtitle').map((item) => item.id))],
+};
 
 function send(socket, message) {
   if (socket && socket.readyState === socket.OPEN) {
@@ -656,6 +660,57 @@ const server = http.createServer(async (request, response) => {
     } catch (error) {
       console.error('Could not add creator coins:', error.message || error);
       sendHttp(response, 503, { message: 'COULD NOT ADD COINS. TRY AGAIN SOON.' });
+    }
+    return;
+  }
+  if (request.method === 'POST' && path === '/developer/cosmetics') {
+    const authorization = String(request.headers.authorization || '');
+    const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+    const account = await verifyAccessToken(accessToken);
+    // Kept server-side: only the approved The creator account can alter a
+    // collection outside the normal crate system.
+    if (!account || !account.isDeveloper || account.displayName.toLowerCase() !== 'the creator') {
+      sendHttp(response, 403, { message: 'CREATOR ACCESS REQUIRED' });
+      return;
+    }
+    try {
+      const payload = await readRequestJson(request);
+      const operation = String(payload.operation || '');
+      const profile = await getPlayerProfile(account.id);
+      if (!profile) throw new Error('PROFILE NOT FOUND');
+      const current = playerProfilePayload(profile);
+      let update = {};
+      if (operation === 'unlock_all') {
+        update = {
+          owned_title_colours: allCosmeticIds.colours,
+          owned_subtitles: allCosmeticIds.subtitles,
+        };
+      } else if (operation === 'reset_collection') {
+        update = {
+          owned_title_colours: [],
+          owned_subtitles: [],
+          equipped_title_colour: 'classic',
+          equipped_subtitle: '',
+        };
+      } else {
+        sendHttp(response, 400, { message: 'UNKNOWN CREATOR COLLECTION ACTION' });
+        return;
+      }
+      const updateResponse = await fetch(`${supabaseUrl}/rest/v1/player_profiles?id=eq.${encodeURIComponent(account.id)}`, {
+        method: 'PATCH',
+        headers: {
+          apikey: supabaseServiceRoleKey,
+          Authorization: `Bearer ${supabaseServiceRoleKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify(update),
+      });
+      if (!updateResponse.ok) throw new Error(await updateResponse.text());
+      sendHttp(response, 200, { ...current, ...update, collection_action: operation });
+    } catch (error) {
+      console.error('Could not update creator collection:', error.message || error);
+      sendHttp(response, 503, { message: 'COULD NOT UPDATE CREATOR COLLECTION. TRY AGAIN SOON.' });
     }
     return;
   }
