@@ -22,6 +22,42 @@ const prohibitedNameFragments = [
   'bastard', 'whore', 'slut', 'nigger', 'faggot', 'kike', 'spic', 'chink',
   'tranny', 'retard',
 ];
+const lootBoxCost = 500;
+const lootCatalog = {
+  common: [
+    { type: 'colour', id: 'red', label: 'Red' },
+    { type: 'colour', id: 'blue', label: 'Blue' },
+    { type: 'colour', id: 'green', label: 'Green' },
+  ],
+  uncommon: [
+    { type: 'colour', id: 'purple', label: 'Purple' },
+    { type: 'colour', id: 'yellow', label: 'Yellow' },
+    { type: 'colour', id: 'bronze', label: 'Bronze' },
+  ],
+  rare: [
+    { type: 'colour', id: 'silver', label: 'Silver' },
+    { type: 'subtitle', id: 'gambler', label: 'Gambler' },
+    { type: 'subtitle', id: 'warrior_of_peace', label: 'Warrior of Peace' },
+  ],
+  epic: [
+    { type: 'colour', id: 'gold', label: 'Gold' },
+    { type: 'subtitle', id: 'everest', label: 'Everest' },
+    { type: 'subtitle', id: 'hazardous', label: 'Hazardous' },
+  ],
+  legendary: [
+    { type: 'colour', id: 'diamond', label: 'Diamond' },
+  ],
+  mythic: [
+    { type: 'colour', id: 'pure_white', label: 'Pure White' },
+    { type: 'colour', id: 'rgb', label: 'RGB' },
+    { type: 'colour', id: 'rainbow', label: 'Rainbow' },
+    { type: 'subtitle', id: 'grandmaster', label: 'Grandmaster' },
+    { type: 'subtitle', id: 'e_acute', label: 'É' },
+  ],
+};
+const lootOdds = [
+  ['common', 50], ['uncommon', 30], ['rare', 10], ['epic', 5], ['legendary', 1], ['mythic', 0.1],
+];
 
 function send(socket, message) {
   if (socket && socket.readyState === socket.OPEN) {
@@ -141,6 +177,51 @@ function validateDisplayName(value) {
     return { error: 'THAT DISPLAY NAME IS NOT ALLOWED' };
   }
   return { displayName, displayNameKey };
+}
+
+function normaliseStringArray(value) {
+  return Array.isArray(value) ? [...new Set(value.map((item) => String(item)).filter(Boolean))] : [];
+}
+
+function playerProfilePayload(profile) {
+  return {
+    display_name: String(profile?.display_name || ''),
+    coins: Math.max(0, Number(profile?.coins || 0)),
+    owned_title_colours: normaliseStringArray(profile?.owned_title_colours),
+    owned_subtitles: normaliseStringArray(profile?.owned_subtitles),
+    equipped_title_colour: String(profile?.equipped_title_colour || 'classic'),
+    equipped_subtitle: String(profile?.equipped_subtitle || ''),
+  };
+}
+
+async function getPlayerProfile(userId) {
+  const response = await fetch(
+    `${supabaseUrl}/rest/v1/player_profiles?select=display_name,coins,owned_title_colours,owned_subtitles,equipped_title_colour,equipped_subtitle&id=eq.${encodeURIComponent(userId)}&limit=1`,
+    { headers: { apikey: supabaseServiceRoleKey, Authorization: `Bearer ${supabaseServiceRoleKey}` } },
+  );
+  if (!response.ok) throw new Error(await response.text());
+  const profiles = await response.json();
+  return profiles?.[0] || null;
+}
+
+function rollLootItem(ownedColours, ownedSubtitles) {
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const roll = Math.random() * 100;
+    let cursor = 0;
+    let rarity = '';
+    for (const [candidateRarity, chance] of lootOdds) {
+      cursor += chance;
+      if (roll < cursor) {
+        rarity = candidateRarity;
+        break;
+      }
+    }
+    if (!rarity) return null; // The remaining 3.9% intentionally awards nothing.
+    const options = lootCatalog[rarity].filter((item) => !(item.type === 'colour' ? ownedColours : ownedSubtitles).includes(item.id));
+    if (!options.length) continue;
+    return { ...options[Math.floor(Math.random() * options.length)], rarity };
+  }
+  return null;
 }
 
 async function readRequestJson(request) {
@@ -265,7 +346,7 @@ async function verifyAccessToken(accessToken) {
     if (!response.ok) return null;
     const user = await response.json();
     const profileResponse = await fetch(
-      `${supabaseUrl}/rest/v1/player_profiles?select=display_name,coins&id=eq.${encodeURIComponent(user.id)}&limit=1`,
+      `${supabaseUrl}/rest/v1/player_profiles?select=display_name,coins,equipped_title_colour,equipped_subtitle&id=eq.${encodeURIComponent(user.id)}&limit=1`,
       {
         headers: {
           apikey: supabaseServiceRoleKey,
@@ -276,6 +357,8 @@ async function verifyAccessToken(accessToken) {
     const profiles = await profileResponse.json();
     let displayName = String(profiles?.[0]?.display_name || '').trim();
     let coins = Number(profiles?.[0]?.coins || 0);
+    let equippedTitleColour = String(profiles?.[0]?.equipped_title_colour || 'classic');
+    let equippedSubtitle = String(profiles?.[0]?.equipped_subtitle || '');
     // Accounts created before player profiles were added should not be locked
     // out of online play. Create their one missing profile the first time they
     // connect, using the display name stored by Supabase at sign-up.
@@ -301,6 +384,8 @@ async function verifyAccessToken(accessToken) {
       if (!createProfileResponse.ok) return null;
       displayName = name.displayName;
       coins = 0;
+      equippedTitleColour = 'classic';
+      equippedSubtitle = '';
     }
     if (!displayName) return null;
     const email = String(user.email || '').trim().toLowerCase();
@@ -308,6 +393,8 @@ async function verifyAccessToken(accessToken) {
       id: String(user.id),
       displayName,
       coins: Number.isFinite(coins) ? coins : 0,
+      equippedTitleColour,
+      equippedSubtitle,
       isDeveloper: Boolean(developerAccountEmail && email === developerAccountEmail),
     };
   } catch {
@@ -330,6 +417,13 @@ function roomPlayers(room) {
   return {
     'PLAYER 1': room.host.account?.displayName || 'Player 1',
     'PLAYER 2': room.guest.account?.displayName || 'Player 2',
+  };
+}
+
+function roomCosmetics(room) {
+  return {
+    'PLAYER 1': { colour: room.host.account?.equippedTitleColour || 'classic', subtitle: room.host.account?.equippedSubtitle || '' },
+    'PLAYER 2': { colour: room.guest.account?.equippedTitleColour || 'classic', subtitle: room.guest.account?.equippedSubtitle || '' },
   };
 }
 
@@ -439,7 +533,138 @@ const server = http.createServer(async (request, response) => {
       sendHttp(response, 401, { message: 'ACCOUNT SESSION EXPIRED' });
       return;
     }
-    sendHttp(response, 200, { display_name: account.displayName, coins: account.coins });
+    try {
+      const profile = await getPlayerProfile(account.id);
+      if (!profile) throw new Error('PROFILE NOT FOUND');
+      sendHttp(response, 200, { ...playerProfilePayload(profile), is_developer: account.isDeveloper });
+    } catch (error) {
+      console.error('Could not load player profile:', error.message || error);
+      sendHttp(response, 503, { message: 'PROFILE IS UNAVAILABLE. TRY AGAIN SOON.' });
+    }
+    return;
+  }
+  if (request.method === 'POST' && path === '/loot-box/open') {
+    const authorization = String(request.headers.authorization || '');
+    const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+    const account = await verifyAccessToken(accessToken);
+    if (!account) {
+      sendHttp(response, 401, { message: 'ACCOUNT SESSION EXPIRED' });
+      return;
+    }
+    try {
+      const profile = await getPlayerProfile(account.id);
+      if (!profile) throw new Error('PROFILE NOT FOUND');
+      const current = playerProfilePayload(profile);
+      if (current.coins < lootBoxCost) {
+        sendHttp(response, 400, { message: `YOU NEED ${lootBoxCost} COINS TO OPEN A COOMBE CRATE` });
+        return;
+      }
+      const item = rollLootItem(current.owned_title_colours, current.owned_subtitles);
+      const nextColours = [...current.owned_title_colours];
+      const nextSubtitles = [...current.owned_subtitles];
+      if (item?.type === 'colour') nextColours.push(item.id);
+      if (item?.type === 'subtitle') nextSubtitles.push(item.id);
+      const nextCoins = current.coins - lootBoxCost;
+      const updateResponse = await fetch(`${supabaseUrl}/rest/v1/player_profiles?id=eq.${encodeURIComponent(account.id)}`, {
+        method: 'PATCH',
+        headers: {
+          apikey: supabaseServiceRoleKey,
+          Authorization: `Bearer ${supabaseServiceRoleKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify({ coins: nextCoins, owned_title_colours: nextColours, owned_subtitles: nextSubtitles }),
+      });
+      if (!updateResponse.ok) throw new Error(await updateResponse.text());
+      sendHttp(response, 200, {
+        coins: nextCoins,
+        result: item ? { ...item, status: 'item' } : { status: 'empty' },
+        owned_title_colours: nextColours,
+        owned_subtitles: nextSubtitles,
+      });
+    } catch (error) {
+      console.error('Could not open loot box:', error.message || error);
+      sendHttp(response, 503, { message: 'COULD NOT OPEN THE CRATE. TRY AGAIN SOON.' });
+    }
+    return;
+  }
+  if (request.method === 'POST' && path === '/developer/coins') {
+    const authorization = String(request.headers.authorization || '');
+    const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+    const account = await verifyAccessToken(accessToken);
+    // This check happens on the server, so editing the game files cannot give
+    // another player coins. The approved email must also own The creator name.
+    if (!account || !account.isDeveloper || account.displayName.toLowerCase() !== 'the creator') {
+      sendHttp(response, 403, { message: 'CREATOR ACCESS REQUIRED' });
+      return;
+    }
+    try {
+      const payload = await readRequestJson(request);
+      const amount = Math.floor(Number(payload.amount || 0));
+      if (!Number.isFinite(amount) || amount < 1 || amount > 100000000) {
+        sendHttp(response, 400, { message: 'ENTER AN AMOUNT FROM 1 TO 100,000,000' });
+        return;
+      }
+      const profile = await getPlayerProfile(account.id);
+      if (!profile) throw new Error('PROFILE NOT FOUND');
+      const current = playerProfilePayload(profile);
+      const nextCoins = Math.min(2000000000, current.coins + amount);
+      const updateResponse = await fetch(`${supabaseUrl}/rest/v1/player_profiles?id=eq.${encodeURIComponent(account.id)}`, {
+        method: 'PATCH',
+        headers: {
+          apikey: supabaseServiceRoleKey,
+          Authorization: `Bearer ${supabaseServiceRoleKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify({ coins: nextCoins }),
+      });
+      if (!updateResponse.ok) throw new Error(await updateResponse.text());
+      sendHttp(response, 200, { ...current, coins: nextCoins, added_coins: amount });
+    } catch (error) {
+      console.error('Could not add creator coins:', error.message || error);
+      sendHttp(response, 503, { message: 'COULD NOT ADD COINS. TRY AGAIN SOON.' });
+    }
+    return;
+  }
+  if (request.method === 'POST' && path === '/equip-cosmetic') {
+    const authorization = String(request.headers.authorization || '');
+    const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+    const account = await verifyAccessToken(accessToken);
+    if (!account) {
+      sendHttp(response, 401, { message: 'ACCOUNT SESSION EXPIRED' });
+      return;
+    }
+    try {
+      const payload = await readRequestJson(request);
+      const category = String(payload.category || '');
+      const cosmeticId = String(payload.id || '');
+      const profile = await getPlayerProfile(account.id);
+      if (!profile) throw new Error('PROFILE NOT FOUND');
+      const current = playerProfilePayload(profile);
+      const canEquipColour = category === 'colour' && (cosmeticId === 'classic' || current.owned_title_colours.includes(cosmeticId));
+      const canEquipSubtitle = category === 'subtitle' && (cosmeticId === '' || current.owned_subtitles.includes(cosmeticId));
+      if (!canEquipColour && !canEquipSubtitle) {
+        sendHttp(response, 400, { message: 'YOU DO NOT OWN THAT COSMETIC' });
+        return;
+      }
+      const update = category === 'colour' ? { equipped_title_colour: cosmeticId } : { equipped_subtitle: cosmeticId };
+      const updateResponse = await fetch(`${supabaseUrl}/rest/v1/player_profiles?id=eq.${encodeURIComponent(account.id)}`, {
+        method: 'PATCH',
+        headers: {
+          apikey: supabaseServiceRoleKey,
+          Authorization: `Bearer ${supabaseServiceRoleKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify(update),
+      });
+      if (!updateResponse.ok) throw new Error(await updateResponse.text());
+      sendHttp(response, 200, { ...current, ...update });
+    } catch (error) {
+      console.error('Could not equip cosmetic:', error.message || error);
+      sendHttp(response, 503, { message: 'COULD NOT EQUIP COSMETIC. TRY AGAIN SOON.' });
+    }
     return;
   }
   if (request.method === 'GET' && path === '/leaderboard') {
@@ -488,7 +713,14 @@ websocketServer.on('connection', (socket) => {
       socket.account = account;
       send(socket, {
         type: 'authenticated',
-        account: { id: account.id, display_name: account.displayName, coins: account.coins, is_developer: account.isDeveloper },
+        account: {
+          id: account.id,
+          display_name: account.displayName,
+          coins: account.coins,
+          equipped_title_colour: account.equippedTitleColour,
+          equipped_subtitle: account.equippedSubtitle,
+          is_developer: account.isDeveloper,
+        },
       });
       return;
     }
@@ -534,8 +766,9 @@ websocketServer.on('connection', (socket) => {
       room.resultRecorded = false;
       room.resultReports = new Map();
       const players = roomPlayers(room);
-      send(room.host, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 1', state: room.matchState, players });
-      send(socket, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 2', state: room.matchState, players });
+      const cosmetics = roomCosmetics(room);
+      send(room.host, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 1', state: room.matchState, players, cosmetics });
+      send(socket, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 2', state: room.matchState, players, cosmetics });
       return;
     }
 
@@ -607,8 +840,9 @@ websocketServer.on('connection', (socket) => {
       room.resultRecorded = false;
       room.resultReports = new Map();
       const players = roomPlayers(room);
-      send(room.host, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 1', state: room.matchState, players });
-      send(room.guest, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 2', state: room.matchState, players });
+      const cosmetics = roomCosmetics(room);
+      send(room.host, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 1', state: room.matchState, players, cosmetics });
+      send(room.guest, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 2', state: room.matchState, players, cosmetics });
       return;
     }
 
