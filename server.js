@@ -22,17 +22,19 @@ const prohibitedNameFragments = [
   'bastard', 'whore', 'slut', 'nigger', 'faggot', 'kike', 'spic', 'chink',
   'tranny', 'retard',
 ];
-const lootBoxCost = 500;
 const lootCatalog = {
   common: [
     { type: 'colour', id: 'red', label: 'Red' },
     { type: 'colour', id: 'blue', label: 'Blue' },
     { type: 'colour', id: 'green', label: 'Green' },
+    { type: 'subtitle', id: 'roller', label: 'Roller' },
   ],
   uncommon: [
     { type: 'colour', id: 'purple', label: 'Purple' },
     { type: 'colour', id: 'yellow', label: 'Yellow' },
     { type: 'colour', id: 'bronze', label: 'Bronze' },
+    { type: 'subtitle', id: 'risky', label: 'Risky' },
+    { type: 'subtitle', id: 'bad_man', label: 'Bad Man' },
   ],
   rare: [
     { type: 'colour', id: 'silver', label: 'Silver' },
@@ -46,6 +48,7 @@ const lootCatalog = {
   ],
   legendary: [
     { type: 'colour', id: 'diamond', label: 'Diamond' },
+    { type: 'subtitle', id: 'block_merchant', label: 'Block Merchant' },
   ],
   mythic: [
     { type: 'colour', id: 'pure_white', label: 'Pure White' },
@@ -53,11 +56,21 @@ const lootCatalog = {
     { type: 'colour', id: 'rainbow', label: 'Rainbow' },
     { type: 'subtitle', id: 'grandmaster', label: 'Grandmaster' },
     { type: 'subtitle', id: 'e_acute', label: 'É' },
+    { type: 'subtitle', id: 'pure_metal', label: 'Pure Metal' },
   ],
 };
-const lootOdds = [
+const basicLootOdds = [
   ['common', 50], ['uncommon', 30], ['rare', 10], ['epic', 5], ['legendary', 1], ['mythic', 0.1],
 ];
+const premiumLootOdds = [
+  ['common', 30], ['uncommon', 20], ['rare', 20], ['epic', 15], ['legendary', 10], ['mythic', 1],
+];
+const crateTypes = {
+  colour_basic: { category: 'colour', name: 'BASIC COLOUR CRATE', cost: 500, odds: basicLootOdds },
+  colour_premium: { category: 'colour', name: 'PREMIUM COLOUR CRATE', cost: 1000, odds: premiumLootOdds },
+  title_basic: { category: 'subtitle', name: 'BASIC TITLE CRATE', cost: 500, odds: basicLootOdds },
+  title_premium: { category: 'subtitle', name: 'PREMIUM TITLE CRATE', cost: 1000, odds: premiumLootOdds },
+};
 
 function send(socket, message) {
   if (socket && socket.readyState === socket.OPEN) {
@@ -204,19 +217,19 @@ async function getPlayerProfile(userId) {
   return profiles?.[0] || null;
 }
 
-function rollLootItem() {
+function rollLootItem(crate) {
   const roll = Math.random() * 100;
   let cursor = 0;
   let rarity = '';
-  for (const [candidateRarity, chance] of lootOdds) {
+  for (const [candidateRarity, chance] of crate.odds) {
     cursor += chance;
     if (roll < cursor) {
       rarity = candidateRarity;
       break;
     }
   }
-  if (!rarity) return null; // The remaining 3.9% intentionally awards nothing.
-  const options = lootCatalog[rarity];
+  if (!rarity) return null; // Remaining odds intentionally award nothing.
+  const options = lootCatalog[rarity].filter((item) => item.type === crate.category);
   return { ...options[Math.floor(Math.random() * options.length)], rarity };
 }
 
@@ -548,21 +561,28 @@ const server = http.createServer(async (request, response) => {
       return;
     }
     try {
+	  const payload = await readRequestJson(request);
+	  const crateType = String(payload.crate_type || 'colour_basic');
+	  const crate = crateTypes[crateType];
+	  if (!crate) {
+		 sendHttp(response, 400, { message: 'THAT CRATE IS NOT AVAILABLE' });
+		 return;
+	  }
       const profile = await getPlayerProfile(account.id);
       if (!profile) throw new Error('PROFILE NOT FOUND');
       const current = playerProfilePayload(profile);
-      if (current.coins < lootBoxCost) {
-        sendHttp(response, 400, { message: `YOU NEED ${lootBoxCost} COINS TO OPEN A COOMBE CRATE` });
+      if (current.coins < crate.cost) {
+        sendHttp(response, 400, { message: `YOU NEED ${crate.cost} COINS TO OPEN THIS CRATE` });
         return;
       }
-      const item = rollLootItem();
+      const item = rollLootItem(crate);
       const nextColours = [...current.owned_title_colours];
       const nextSubtitles = [...current.owned_subtitles];
       const duplicate = Boolean(item && (item.type === 'colour' ? nextColours : nextSubtitles).includes(item.id));
       if (item?.type === 'colour' && !duplicate) nextColours.push(item.id);
       if (item?.type === 'subtitle' && !duplicate) nextSubtitles.push(item.id);
       const duplicateRefund = duplicate ? 150 : 0;
-      const nextCoins = current.coins - lootBoxCost + duplicateRefund;
+      const nextCoins = current.coins - crate.cost + duplicateRefund;
       const updateResponse = await fetch(`${supabaseUrl}/rest/v1/player_profiles?id=eq.${encodeURIComponent(account.id)}`, {
         method: 'PATCH',
         headers: {
@@ -576,6 +596,8 @@ const server = http.createServer(async (request, response) => {
       if (!updateResponse.ok) throw new Error(await updateResponse.text());
       sendHttp(response, 200, {
         coins: nextCoins,
+		crate_type: crateType,
+		cost: crate.cost,
         result: item ? { ...item, status: duplicate ? 'duplicate' : 'item', refund: duplicateRefund } : { status: 'empty' },
         owned_title_colours: nextColours,
         owned_subtitles: nextSubtitles,
