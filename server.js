@@ -204,16 +204,6 @@ async function getPlayerProfile(userId) {
   return profiles?.[0] || null;
 }
 
-function rollLootItem(ownedColours, ownedSubtitles) {
-  for (let attempt = 0; attempt < 12; attempt += 1) {
-    const roll = Math.random() * 100;
-    let cursor = 0;
-    let rarity = '';
-    for (const [candidateRarity, chance] of lootOdds) {
-      cursor += chance;
-      if (roll < cursor) {
-        rarity = candidateRarity;
-        break;
 function rollLootItem() {
   const roll = Math.random() * 100;
   let cursor = 0;
@@ -223,14 +213,8 @@ function rollLootItem() {
     if (roll < cursor) {
       rarity = candidateRarity;
       break;
-      }
     }
-    if (!rarity) return null; // The remaining 3.9% intentionally awards nothing.
-    const options = lootCatalog[rarity].filter((item) => !(item.type === 'colour' ? ownedColours : ownedSubtitles).includes(item.id));
-    if (!options.length) continue;
-    return { ...options[Math.floor(Math.random() * options.length)], rarity };
   }
-  return null;
   if (!rarity) return null; // The remaining 3.9% intentionally awards nothing.
   const options = lootCatalog[rarity];
   return { ...options[Math.floor(Math.random() * options.length)], rarity };
@@ -571,13 +555,9 @@ const server = http.createServer(async (request, response) => {
         sendHttp(response, 400, { message: `YOU NEED ${lootBoxCost} COINS TO OPEN A COOMBE CRATE` });
         return;
       }
-      const item = rollLootItem(current.owned_title_colours, current.owned_subtitles);
       const item = rollLootItem();
       const nextColours = [...current.owned_title_colours];
       const nextSubtitles = [...current.owned_subtitles];
-      if (item?.type === 'colour') nextColours.push(item.id);
-      if (item?.type === 'subtitle') nextSubtitles.push(item.id);
-      const nextCoins = current.coins - lootBoxCost;
       const duplicate = Boolean(item && (item.type === 'colour' ? nextColours : nextSubtitles).includes(item.id));
       if (item?.type === 'colour' && !duplicate) nextColours.push(item.id);
       if (item?.type === 'subtitle' && !duplicate) nextSubtitles.push(item.id);
@@ -596,7 +576,6 @@ const server = http.createServer(async (request, response) => {
       if (!updateResponse.ok) throw new Error(await updateResponse.text());
       sendHttp(response, 200, {
         coins: nextCoins,
-        result: item ? { ...item, status: 'item' } : { status: 'empty' },
         result: item ? { ...item, status: duplicate ? 'duplicate' : 'item', refund: duplicateRefund } : { status: 'empty' },
         owned_title_colours: nextColours,
         owned_subtitles: nextSubtitles,
