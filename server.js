@@ -684,6 +684,63 @@ const server = http.createServer(async (request, response) => {
     }
     return;
   }
+  if (request.method === 'POST' && path === '/developer/grant-coins') {
+    const authorization = String(request.headers.authorization || '');
+    const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+    const account = await verifyAccessToken(accessToken);
+    // Never trust the game client with creator permissions. This is checked
+    // against the verified Supabase account before another profile is changed.
+    if (!account || !account.isDeveloper || account.displayName.toLowerCase() !== 'the creator') {
+      sendHttp(response, 403, { message: 'CREATOR ACCESS REQUIRED' });
+      return;
+    }
+    try {
+      const payload = await readRequestJson(request);
+      const targetName = validateDisplayName(payload.display_name);
+      const amount = Math.floor(Number(payload.amount || 0));
+      if (targetName.error) {
+        sendHttp(response, 400, { message: 'ENTER THE PLAYER\'S EXACT DISPLAY NAME' });
+        return;
+      }
+      if (!Number.isFinite(amount) || amount < 1 || amount > 100000000) {
+        sendHttp(response, 400, { message: 'ENTER AN AMOUNT FROM 1 TO 100,000,000' });
+        return;
+      }
+      const targetResponse = await fetch(
+        `${supabaseUrl}/rest/v1/player_profiles?select=id,display_name,coins&display_name_key=eq.${encodeURIComponent(targetName.displayNameKey)}&limit=1`,
+        { headers: { apikey: supabaseServiceRoleKey, Authorization: `Bearer ${supabaseServiceRoleKey}` } },
+      );
+      if (!targetResponse.ok) throw new Error(await targetResponse.text());
+      const targets = await targetResponse.json();
+      const target = Array.isArray(targets) ? targets[0] : null;
+      if (!target?.id) {
+        sendHttp(response, 404, { message: 'PLAYER NOT FOUND — CHECK THEIR DISPLAY NAME' });
+        return;
+      }
+      const currentCoins = Math.max(0, Number(target.coins || 0));
+      const nextCoins = Math.min(2000000000, currentCoins + amount);
+      const updateResponse = await fetch(`${supabaseUrl}/rest/v1/player_profiles?id=eq.${encodeURIComponent(target.id)}`, {
+        method: 'PATCH',
+        headers: {
+          apikey: supabaseServiceRoleKey,
+          Authorization: `Bearer ${supabaseServiceRoleKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify({ coins: nextCoins }),
+      });
+      if (!updateResponse.ok) throw new Error(await updateResponse.text());
+      sendHttp(response, 200, {
+        target_display_name: String(target.display_name),
+        added_coins: amount,
+        target_coins: nextCoins,
+      });
+    } catch (error) {
+      console.error('Could not grant coins to player:', error.message || error);
+      sendHttp(response, 503, { message: 'COULD NOT GIVE COINS. TRY AGAIN SOON.' });
+    }
+    return;
+  }
   if (request.method === 'POST' && path === '/developer/cosmetics') {
     const authorization = String(request.headers.authorization || '');
     const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
