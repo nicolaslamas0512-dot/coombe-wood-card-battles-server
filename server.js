@@ -5,6 +5,10 @@ const port = Number(process.env.PORT || 8080);
 const supabaseUrl = 'https://wxrasylifwaligmchoko.supabase.co';
 const supabasePublishableKey = 'sb_publishable_xtYRd8LUgrsC5mDYAtSvlA_8bkh3c6_';
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+// This is the public Render address players reach from confirmation emails.
+// It can be overridden for a future custom domain without touching auth code.
+const publicServerUrl = String(process.env.PUBLIC_SERVER_URL || 'https://coombe-wood-card-battles-server.onrender.com').replace(/\/$/, '');
+const confirmationUrl = `${publicServerUrl}/confirm-email`;
 // Keep this in Render's private environment variables rather than in this
 // public repository. Only this verified Supabase account may send debug tools.
 const developerAccountEmail = String(process.env.DEVELOPER_ACCOUNT_EMAIL || '').trim().toLowerCase();
@@ -287,6 +291,19 @@ document.getElementById('reset-form').addEventListener('submit',async(event)=>{e
 </script></body></html>`;
 }
 
+function emailConfirmationPage() {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coombe Wood Card Battles — Email confirmed</title>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#101014;color:#e0b62f;font-family:Arial,sans-serif}
+  main{width:min(460px,calc(100% - 48px));padding:44px 36px;background:#17171a;border:1px solid #695217;text-align:center;box-shadow:inset 0 0 0 6px #121216}
+  h1{font-size:29px;margin:0 0 16px}p{color:#c9c9d0;line-height:1.55;margin:0}small{display:block;margin-top:24px;color:#817b6b}
+</style></head><body><main>
+<h1>EMAIL CONFIRMED</h1><p>Your Coombe Wood Card Battles account is ready.<br>Return to the game and sign in to play Online 1V1.</p><small>You can close this page now.</small>
+</main><script>history.replaceState(null,'',location.pathname);</script></body></html>`;
+}
+
 async function removeUnfinishedUser(userId) {
   if (!supabaseServiceRoleKey || !userId) return;
   await fetch(`${supabaseUrl}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
@@ -321,7 +338,7 @@ async function createAccount(payload) {
     return { status: 409, body: { message: 'THAT DISPLAY NAME IS ALREADY TAKEN' } };
   }
 
-  const signUpResponse = await fetch(`${supabaseUrl}/auth/v1/signup`, {
+  const signUpResponse = await fetch(`${supabaseUrl}/auth/v1/signup?redirect_to=${encodeURIComponent(confirmationUrl)}`, {
     method: 'POST',
     headers: { apikey: supabasePublishableKey, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -539,6 +556,10 @@ const server = http.createServer(async (request, response) => {
   const path = new URL(request.url, 'http://localhost').pathname;
   if (request.method === 'GET' && path === '/reset-password') {
     sendHtml(response, 200, passwordResetPage());
+    return;
+  }
+  if (request.method === 'GET' && path === '/confirm-email') {
+    sendHtml(response, 200, emailConfirmationPage());
     return;
   }
   if (request.method === 'POST' && path === '/signup') {
