@@ -922,6 +922,25 @@ websocketServer.on('connection', (socket) => {
       leaveRoom(socket);
       room.guest = socket;
       socket.roomCode = roomCode;
+      const players = roomPlayers(room);
+      const cosmetics = roomCosmetics(room);
+      // Both players first enter a room lobby. The host explicitly starts the
+      // match after they have had a chance to chat and view the arena slot.
+      send(room.host, { type: 'room_ready', room_code: roomCode, seat: 'PLAYER 1', players, cosmetics });
+      send(socket, { type: 'room_ready', room_code: roomCode, seat: 'PLAYER 2', players, cosmetics });
+      return;
+    }
+
+    if (message.type === 'start_match' && socket.roomCode) {
+      const room = rooms.get(socket.roomCode);
+      if (!room || !room.host || !room.guest) {
+        send(socket, { type: 'room_error', message: 'WAITING FOR AN OPPONENT' });
+        return;
+      }
+      if (room.host !== socket) {
+        send(socket, { type: 'room_error', message: 'ONLY THE HOST CAN START THE MATCH' });
+        return;
+      }
       room.matchState = createInitialMatchState();
       room.rematchVotes = new Set();
       room.forcedNextRoll = 0;
@@ -932,8 +951,8 @@ websocketServer.on('connection', (socket) => {
       room.resultReports = new Map();
       const players = roomPlayers(room);
       const cosmetics = roomCosmetics(room);
-      send(room.host, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 1', state: room.matchState, players, cosmetics });
-      send(socket, { type: 'match_start', room_code: roomCode, seat: 'PLAYER 2', state: room.matchState, players, cosmetics });
+      send(room.host, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 1', state: room.matchState, players, cosmetics });
+      send(room.guest, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 2', state: room.matchState, players, cosmetics });
       return;
     }
 
