@@ -525,19 +525,30 @@ async function recordOnlineMatch(room, winnerSeat, finishReason = 'match') {
 
 function leaveRoom(socket) {
   if (!socket.roomCode) return;
+  const roomCode = socket.roomCode;
   const room = rooms.get(socket.roomCode);
+  const room = rooms.get(roomCode);
   if (!room) return;
 
+  const hostIsLeaving = room.host === socket;
   const leavingSeat = room.host === socket ? 'PLAYER 1' : 'PLAYER 2';
+  const leavingSeat = hostIsLeaving ? 'PLAYER 1' : 'PLAYER 2';
   const opponentSeat = leavingSeat === 'PLAYER 1' ? 'PLAYER 2' : 'PLAYER 1';
   const opponent = room.host === socket ? room.guest : room.host;
+  const opponent = hostIsLeaving ? room.guest : room.host;
   if (opponent && room.matchLive && !room.resultRecorded) {
     void recordOnlineMatch(room, opponentSeat, 'disconnect');
   }
+  // A host owns the room. Once they leave, the room must be closed instead of
+  // leaving the guest in a lobby attached to a room code nobody can host.
   if (opponent) send(opponent, { type: 'opponent_left' });
+  if (opponent) send(opponent, { type: hostIsLeaving ? 'host_left' : 'opponent_left' });
 
   if (room.host === socket || !room.host || room.host.readyState !== room.host.OPEN) {
     rooms.delete(socket.roomCode);
+  if (hostIsLeaving || !room.host || room.host.readyState !== room.host.OPEN) {
+    if (room.guest && room.guest !== socket) room.guest.roomCode = null;
+    rooms.delete(roomCode);
   } else {
     room.guest = null;
   }
