@@ -14,6 +14,7 @@ const confirmationUrl = `${publicServerUrl}/confirm-email`;
 const developerAccountEmail = String(process.env.DEVELOPER_ACCOUNT_EMAIL || '').trim().toLowerCase();
 const rooms = new Map();
 const roomCharacters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const arenaIds = new Set(['classic', 'coombe_wood_school']);
 const characterIds = [
   'nicolas', 'jacob', 'tobias', 'rufus', 'vedant', 'kesavan', 'enes', 'zain',
   'elizabeth', 'hetty', 'katie', 'lucas', 'joshua', 'ronnie', 'suhaib', 'lorenzo',
@@ -903,9 +904,9 @@ websocketServer.on('connection', (socket) => {
     if (message.type === 'create_room') {
       leaveRoom(socket);
       const roomCode = makeRoomCode();
-      rooms.set(roomCode, { host: socket, guest: null, syncId: 0, syncChecks: new Map(), matchLive: false, resultRecorded: false, resultReports: new Map() });
+      rooms.set(roomCode, { host: socket, guest: null, arenaId: 'classic', syncId: 0, syncChecks: new Map(), matchLive: false, resultRecorded: false, resultReports: new Map() });
       socket.roomCode = roomCode;
-      send(socket, { type: 'room_created', room_code: roomCode });
+      send(socket, { type: 'room_created', room_code: roomCode, arena_id: 'classic' });
       return;
     }
 
@@ -931,8 +932,28 @@ websocketServer.on('connection', (socket) => {
       const cosmetics = roomCosmetics(room);
       // Both players first enter a room lobby. The host explicitly starts the
       // match after they have had a chance to chat and view the arena slot.
-      send(room.host, { type: 'room_ready', room_code: roomCode, seat: 'PLAYER 1', players, cosmetics });
-      send(socket, { type: 'room_ready', room_code: roomCode, seat: 'PLAYER 2', players, cosmetics });
+      send(room.host, { type: 'room_ready', room_code: roomCode, seat: 'PLAYER 1', players, cosmetics, arena_id: room.arenaId || 'classic' });
+      send(socket, { type: 'room_ready', room_code: roomCode, seat: 'PLAYER 2', players, cosmetics, arena_id: room.arenaId || 'classic' });
+      return;
+    }
+
+    if (message.type === 'select_arena' && socket.roomCode) {
+      const room = rooms.get(socket.roomCode);
+      if (!room || room.host !== socket) {
+        send(socket, { type: 'room_error', message: 'ONLY THE HOST CAN CHOOSE THE ARENA' });
+        return;
+      }
+      if (room.matchLive) {
+        send(socket, { type: 'room_error', message: 'ARENA CANNOT CHANGE DURING A MATCH' });
+        return;
+      }
+      const arenaId = String(message.arena_id || '').trim().toLowerCase();
+      if (!arenaIds.has(arenaId)) {
+        send(socket, { type: 'room_error', message: 'UNKNOWN ARENA' });
+        return;
+      }
+      room.arenaId = arenaId;
+      sendToRoom(room, { type: 'arena_selected', arena_id: arenaId });
       return;
     }
 
@@ -956,8 +977,8 @@ websocketServer.on('connection', (socket) => {
       room.resultReports = new Map();
       const players = roomPlayers(room);
       const cosmetics = roomCosmetics(room);
-      send(room.host, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 1', state: room.matchState, players, cosmetics });
-      send(room.guest, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 2', state: room.matchState, players, cosmetics });
+      send(room.host, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 1', state: room.matchState, players, cosmetics, arena_id: room.arenaId || 'classic' });
+      send(room.guest, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 2', state: room.matchState, players, cosmetics, arena_id: room.arenaId || 'classic' });
       return;
     }
 
@@ -1030,8 +1051,8 @@ websocketServer.on('connection', (socket) => {
       room.resultReports = new Map();
       const players = roomPlayers(room);
       const cosmetics = roomCosmetics(room);
-      send(room.host, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 1', state: room.matchState, players, cosmetics });
-      send(room.guest, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 2', state: room.matchState, players, cosmetics });
+      send(room.host, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 1', state: room.matchState, players, cosmetics, arena_id: room.arenaId || 'classic' });
+      send(room.guest, { type: 'match_start', room_code: socket.roomCode, seat: 'PLAYER 2', state: room.matchState, players, cosmetics, arena_id: room.arenaId || 'classic' });
       return;
     }
 
