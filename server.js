@@ -14,7 +14,7 @@ const confirmationUrl = `${publicServerUrl}/confirm-email`;
 const developerAccountEmail = String(process.env.DEVELOPER_ACCOUNT_EMAIL || '').trim().toLowerCase();
 const rooms = new Map();
 const roomCharacters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const arenaIds = new Set(['classic', 'coombe_wood_school']);
+const arenaIds = new Set(['classic', 'coombe_wood_school', 'centrale']);
 const characterIds = [
   'nicolas', 'jacob', 'tobias', 'rufus', 'vedant', 'kesavan', 'enes', 'zain',
   'elizabeth', 'hetty', 'katie', 'lucas', 'joshua', 'ronnie', 'suhaib', 'lorenzo',
