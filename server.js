@@ -90,7 +90,6 @@ const basicLootOdds = [
   ['common', 50], ['uncommon', 30], ['rare', 10], ['epic', 5], ['legendary', 1], ['mythic', 0.1],
 ];
 const premiumLootOdds = [
-  ['common', 30], ['uncommon', 20], ['rare', 20], ['epic', 15], ['legendary', 10], ['mythic', 1],
   ['rare', 60], ['epic', 25], ['legendary', 10], ['mythic', 2],
 ];
 const crateTypes = {
