@@ -695,7 +695,7 @@ const server = http.createServer(async (request, response) => {
       const duplicate = Boolean(item && (item.type === 'colour' ? nextColours : nextSubtitles).includes(item.id));
       if (item?.type === 'colour' && !duplicate) nextColours.push(item.id);
       if (item?.type === 'subtitle' && !duplicate) nextSubtitles.push(item.id);
-      const duplicateRefund = duplicate ? 150 : 0;
+      const duplicateRefund = duplicate ? (crateType.endsWith('_premium') ? 350 : 150) : 0;
       const nextCoins = current.coins - crate.cost + duplicateRefund;
       const updateResponse = await fetch(`${supabaseUrl}/rest/v1/player_profiles?id=eq.${encodeURIComponent(account.id)}`, {
         method: 'PATCH',
