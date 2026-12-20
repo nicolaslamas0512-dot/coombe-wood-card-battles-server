@@ -680,10 +680,6 @@ const server = http.createServer(async (request, response) => {
         if (requestedOutcomeId === '__empty__') {
           item = null;
         } else {
-          const forcedItem = Object.values(lootCatalog)
-            .flat()
-            .find((candidate) => candidate.id === requestedOutcomeId && candidate.type === crate.category);
-          if (!forcedItem) {
           const forcedMatch = Object.entries(lootCatalog)
             .map(([rarity, candidates]) => ({ rarity, item: candidates.find((candidate) => candidate.id === requestedOutcomeId && candidate.type === crate.category) }))
             .find((match) => match.item);
@@ -691,7 +687,6 @@ const server = http.createServer(async (request, response) => {
             sendHttp(response, 400, { message: 'THAT CREATOR OUTCOME IS NOT AVAILABLE FOR THIS CRATE' });
             return;
           }
-          item = forcedItem;
           item = { ...forcedMatch.item, rarity: forcedMatch.rarity };
         }
       }
