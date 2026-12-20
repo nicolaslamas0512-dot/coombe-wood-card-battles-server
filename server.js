@@ -91,6 +91,7 @@ const basicLootOdds = [
 ];
 const premiumLootOdds = [
   ['common', 30], ['uncommon', 20], ['rare', 20], ['epic', 15], ['legendary', 10], ['mythic', 1],
+  ['rare', 60], ['epic', 25], ['legendary', 10], ['mythic', 2],
 ];
 const crateTypes = {
   colour_basic: { category: 'colour', name: 'BASIC COLOUR CRATE', cost: 500, odds: basicLootOdds },
