@@ -35,8 +35,6 @@ const lootCatalog = {
     { type: 'subtitle', id: 'roller', label: 'Roller' },
 	{ type: 'subtitle', id: 'zesty', label: 'Zesty' },
 	{ type: 'subtitle', id: 'bum', label: 'Bum' },
-	{ type: 'subtitle', id: 'jokeman', label: 'Jokeman' },
-	{ type: 'subtitle', id: 'ninja', label: 'Ninja' },
   ],
   uncommon: [
     { type: 'colour', id: 'purple', label: 'Purple' },
@@ -45,14 +43,14 @@ const lootCatalog = {
 	{ type: 'colour', id: 'pink', label: 'Pink' },
     { type: 'subtitle', id: 'risky', label: 'Risky' },
     { type: 'subtitle', id: 'bad_man', label: 'Bad Man' },
+	{ type: 'subtitle', id: 'jokeman', label: 'Jokeman' },
+	{ type: 'subtitle', id: 'ninja', label: 'Ninja' },
   ],
   rare: [
     { type: 'colour', id: 'silver', label: 'Silver' },
 	{ type: 'colour', id: 'neon', label: 'Neon' },
     { type: 'subtitle', id: 'gambler', label: 'Gambler' },
     { type: 'subtitle', id: 'warrior_of_peace', label: 'Warrior of Peace' },
-	{ type: 'subtitle', id: 'master_debater', label: 'Master Debater' },
-	{ type: 'subtitle', id: 'family', label: 'Family' },
   ],
   epic: [
     { type: 'colour', id: 'gold', label: 'Gold' },
@@ -61,8 +59,8 @@ const lootCatalog = {
     { type: 'subtitle', id: 'everest', label: 'Everest' },
     { type: 'subtitle', id: 'hazardous', label: 'Hazardous' },
 	{ type: 'subtitle', id: 'top_student', label: 'Top Student' },
-	{ type: 'subtitle', id: 'adams', label: 'Adams' },
-	{ type: 'subtitle', id: 'master_builder', label: 'Master Builder' },
+	{ type: 'subtitle', id: 'master_debater', label: 'Master Debater' },
+	{ type: 'subtitle', id: 'family', label: 'Family' },
   ],
   legendary: [
     { type: 'colour', id: 'diamond', label: 'Diamond' },
@@ -71,6 +69,8 @@ const lootCatalog = {
     { type: 'subtitle', id: 'block_merchant', label: 'Block Merchant' },
 	{ type: 'subtitle', id: 'zen', label: 'Zen' },
 	{ type: 'subtitle', id: 'legend', label: 'Legend' },
+	{ type: 'subtitle', id: 'adams', label: 'Adams' },
+	{ type: 'subtitle', id: 'master_builder', label: 'Master Builder' },
   ],
   mythic: [
     { type: 'colour', id: 'pure_white', label: 'Pure White' },
