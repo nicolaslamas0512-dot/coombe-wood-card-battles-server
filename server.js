@@ -35,6 +35,8 @@ const lootCatalog = {
     { type: 'subtitle', id: 'roller', label: 'Roller' },
 	{ type: 'subtitle', id: 'zesty', label: 'Zesty' },
 	{ type: 'subtitle', id: 'bum', label: 'Bum' },
+	{ type: 'subtitle', id: 'jokeman', label: 'Jokeman' },
+	{ type: 'subtitle', id: 'ninja', label: 'Ninja' },
   ],
   uncommon: [
     { type: 'colour', id: 'purple', label: 'Purple' },
@@ -49,6 +51,8 @@ const lootCatalog = {
 	{ type: 'colour', id: 'neon', label: 'Neon' },
     { type: 'subtitle', id: 'gambler', label: 'Gambler' },
     { type: 'subtitle', id: 'warrior_of_peace', label: 'Warrior of Peace' },
+	{ type: 'subtitle', id: 'master_debater', label: 'Master Debater' },
+	{ type: 'subtitle', id: 'family', label: 'Family' },
   ],
   epic: [
     { type: 'colour', id: 'gold', label: 'Gold' },
@@ -56,6 +60,8 @@ const lootCatalog = {
     { type: 'subtitle', id: 'everest', label: 'Everest' },
     { type: 'subtitle', id: 'hazardous', label: 'Hazardous' },
 	{ type: 'subtitle', id: 'top_student', label: 'Top Student' },
+	{ type: 'subtitle', id: 'adams', label: 'Adams' },
+	{ type: 'subtitle', id: 'master_builder', label: 'Master Builder' },
   ],
   legendary: [
     { type: 'colour', id: 'diamond', label: 'Diamond' },
@@ -74,6 +80,7 @@ const lootCatalog = {
     { type: 'subtitle', id: 'pure_metal', label: 'Pure Metal' },
 	{ type: 'subtitle', id: 'him', label: 'Him' },
 	{ type: 'subtitle', id: 'the_menace', label: 'The Menace' },
+	{ type: 'subtitle', id: 'papaya_citizen', label: 'Papaya Citizen' },
   ],
 };
 const basicLootOdds = [
