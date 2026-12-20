@@ -684,10 +684,15 @@ const server = http.createServer(async (request, response) => {
             .flat()
             .find((candidate) => candidate.id === requestedOutcomeId && candidate.type === crate.category);
           if (!forcedItem) {
+          const forcedMatch = Object.entries(lootCatalog)
+            .map(([rarity, candidates]) => ({ rarity, item: candidates.find((candidate) => candidate.id === requestedOutcomeId && candidate.type === crate.category) }))
+            .find((match) => match.item);
+          if (!forcedMatch) {
             sendHttp(response, 400, { message: 'THAT CREATOR OUTCOME IS NOT AVAILABLE FOR THIS CRATE' });
             return;
           }
           item = forcedItem;
+          item = { ...forcedMatch.item, rarity: forcedMatch.rarity };
         }
       }
       const nextColours = [...current.owned_title_colours];
