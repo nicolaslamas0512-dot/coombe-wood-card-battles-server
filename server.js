@@ -57,6 +57,7 @@ const lootCatalog = {
   epic: [
     { type: 'colour', id: 'gold', label: 'Gold' },
 	{ type: 'colour', id: 'glitched', label: 'Glitched' },
+	{ type: 'colour', id: 'titanium', label: 'Titanium' },
     { type: 'subtitle', id: 'everest', label: 'Everest' },
     { type: 'subtitle', id: 'hazardous', label: 'Hazardous' },
 	{ type: 'subtitle', id: 'top_student', label: 'Top Student' },
@@ -66,6 +67,7 @@ const lootCatalog = {
   legendary: [
     { type: 'colour', id: 'diamond', label: 'Diamond' },
 	{ type: 'colour', id: 'galaxy', label: 'Galaxy' },
+	{ type: 'colour', id: 'rastafari_gradient', label: 'Rastafari Gradient' },
     { type: 'subtitle', id: 'block_merchant', label: 'Block Merchant' },
 	{ type: 'subtitle', id: 'zen', label: 'Zen' },
 	{ type: 'subtitle', id: 'legend', label: 'Legend' },
@@ -75,6 +77,7 @@ const lootCatalog = {
 	{ type: 'colour', id: 'pure_black', label: 'Pure Black' },
     { type: 'colour', id: 'rgb', label: 'RGB' },
     { type: 'colour', id: 'rainbow', label: 'Rainbow' },
+	{ type: 'colour', id: 'papaya_orange', label: 'Papaya Orange' },
     { type: 'subtitle', id: 'grandmaster', label: 'Grandmaster' },
     { type: 'subtitle', id: 'e_acute', label: 'É' },
     { type: 'subtitle', id: 'pure_metal', label: 'Pure Metal' },
