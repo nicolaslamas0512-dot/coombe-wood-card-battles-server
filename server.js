@@ -595,6 +595,49 @@ const server = http.createServer(async (request, response) => {
     }
     return;
   }
+  if (request.method === 'POST' && path === '/boss/reward') {
+    const authorization = String(request.headers.authorization || '');
+    const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+    const account = await verifyAccessToken(accessToken);
+    if (!account) {
+      sendHttp(response, 401, { message: 'ACCOUNT SESSION EXPIRED' });
+      return;
+    }
+    try {
+      const profile = await getPlayerProfile(account.id);
+      if (!profile) throw new Error('PROFILE NOT FOUND');
+      const current = playerProfilePayload(profile);
+      // The title doubles as the permanent first-clear marker. Repeat clears
+      // still reward coins, but at the smaller repeat-clear amount.
+      const rewardTitle = 'menace_slayer';
+      const titleUnlocked = !current.owned_subtitles.includes(rewardTitle);
+      const rewardCoins = titleUnlocked ? 25000 : 2500;
+      const nextSubtitles = titleUnlocked ? [...current.owned_subtitles, rewardTitle] : current.owned_subtitles;
+      const nextCoins = Math.min(2000000000, current.coins + rewardCoins);
+      const updateResponse = await fetch(`${supabaseUrl}/rest/v1/player_profiles?id=eq.${encodeURIComponent(account.id)}`, {
+        method: 'PATCH',
+        headers: {
+          apikey: supabaseServiceRoleKey,
+          Authorization: `Bearer ${supabaseServiceRoleKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify({ coins: nextCoins, owned_subtitles: nextSubtitles }),
+      });
+      if (!updateResponse.ok) throw new Error(await updateResponse.text());
+      sendHttp(response, 200, {
+        ...current,
+        coins: nextCoins,
+        owned_subtitles: nextSubtitles,
+        reward_coins: rewardCoins,
+        title_unlocked: titleUnlocked,
+      });
+    } catch (error) {
+      console.error('Could not save boss reward:', error.message || error);
+      sendHttp(response, 503, { message: 'COULD NOT SAVE BOSS REWARD. TRY AGAIN SOON.' });
+    }
+    return;
+  }
   if (request.method === 'POST' && path === '/loot-box/open') {
     const authorization = String(request.headers.authorization || '');
     const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
