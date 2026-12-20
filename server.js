@@ -671,7 +671,25 @@ const server = http.createServer(async (request, response) => {
         sendHttp(response, 400, { message: `YOU NEED ${crate.cost} COINS TO OPEN THIS CRATE` });
         return;
       }
-      const item = rollLootItem(crate);
+      // The creator can choose an outcome for testing, but the server verifies
+      // that privilege and the chosen item/category before honouring it.
+      const requestedOutcomeId = String(payload.creator_outcome_id || '').trim();
+      const isCreator = account.isDeveloper && account.displayName.toLowerCase() === 'the creator';
+      let item = rollLootItem(crate);
+      if (isCreator && requestedOutcomeId) {
+        if (requestedOutcomeId === '__empty__') {
+          item = null;
+        } else {
+          const forcedItem = Object.values(lootCatalog)
+            .flat()
+            .find((candidate) => candidate.id === requestedOutcomeId && candidate.type === crate.category);
+          if (!forcedItem) {
+            sendHttp(response, 400, { message: 'THAT CREATOR OUTCOME IS NOT AVAILABLE FOR THIS CRATE' });
+            return;
+          }
+          item = forcedItem;
+        }
+      }
       const nextColours = [...current.owned_title_colours];
       const nextSubtitles = [...current.owned_subtitles];
       const duplicate = Boolean(item && (item.type === 'colour' ? nextColours : nextSubtitles).includes(item.id));
