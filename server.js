@@ -892,7 +892,7 @@ const server = http.createServer(async (request, response) => {
       const canEquipSubtitle = category === 'subtitle' && (cosmeticId === '' || current.owned_subtitles.includes(cosmeticId));
       // Hats are a free separate cosmetic category for now, so no crate or
       // ownership check is involved until their reward system is designed.
-      const canEquipHat = category === 'hat' && ['', 'christmas_hat', 'glasses'].includes(cosmeticId);
+      const canEquipHat = category === 'hat' && ['', 'christmas_hat', 'glasses', 'pixel_sunglasses', 'badminton_racket'].includes(cosmeticId);
       if (!canEquipColour && !canEquipSubtitle && !canEquipHat) {
         sendHttp(response, 400, { message: 'YOU DO NOT OWN THAT COSMETIC' });
         return;
