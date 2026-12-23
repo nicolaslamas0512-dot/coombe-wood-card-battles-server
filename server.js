@@ -235,12 +235,13 @@ function playerProfilePayload(profile) {
     owned_subtitles: normaliseStringArray(profile?.owned_subtitles),
     equipped_title_colour: String(profile?.equipped_title_colour || 'classic'),
     equipped_subtitle: String(profile?.equipped_subtitle || ''),
+    equipped_hat: String(profile?.equipped_hat || ''),
   };
 }
 
 async function getPlayerProfile(userId) {
   const response = await fetch(
-    `${supabaseUrl}/rest/v1/player_profiles?select=display_name,coins,owned_title_colours,owned_subtitles,equipped_title_colour,equipped_subtitle&id=eq.${encodeURIComponent(userId)}&limit=1`,
+    `${supabaseUrl}/rest/v1/player_profiles?select=display_name,coins,owned_title_colours,owned_subtitles,equipped_title_colour,equipped_subtitle,equipped_hat&id=eq.${encodeURIComponent(userId)}&limit=1`,
     { headers: { apikey: supabaseServiceRoleKey, Authorization: `Bearer ${supabaseServiceRoleKey}` } },
   );
   if (!response.ok) throw new Error(await response.text());
@@ -399,7 +400,7 @@ async function verifyAccessToken(accessToken) {
     if (!response.ok) return null;
     const user = await response.json();
     const profileResponse = await fetch(
-      `${supabaseUrl}/rest/v1/player_profiles?select=display_name,coins,equipped_title_colour,equipped_subtitle&id=eq.${encodeURIComponent(user.id)}&limit=1`,
+      `${supabaseUrl}/rest/v1/player_profiles?select=display_name,coins,equipped_title_colour,equipped_subtitle,equipped_hat&id=eq.${encodeURIComponent(user.id)}&limit=1`,
       {
         headers: {
           apikey: supabaseServiceRoleKey,
@@ -412,6 +413,7 @@ async function verifyAccessToken(accessToken) {
     let coins = Number(profiles?.[0]?.coins || 0);
     let equippedTitleColour = String(profiles?.[0]?.equipped_title_colour || 'classic');
     let equippedSubtitle = String(profiles?.[0]?.equipped_subtitle || '');
+    let equippedHat = String(profiles?.[0]?.equipped_hat || '');
     // Accounts created before player profiles were added should not be locked
     // out of online play. Create their one missing profile the first time they
     // connect, using the display name stored by Supabase at sign-up.
@@ -439,6 +441,7 @@ async function verifyAccessToken(accessToken) {
       coins = 0;
       equippedTitleColour = 'classic';
       equippedSubtitle = '';
+      equippedHat = '';
     }
     if (!displayName) return null;
     const email = String(user.email || '').trim().toLowerCase();
@@ -448,6 +451,7 @@ async function verifyAccessToken(accessToken) {
       coins: Number.isFinite(coins) ? coins : 0,
       equippedTitleColour,
       equippedSubtitle,
+      equippedHat,
       isDeveloper: Boolean(developerAccountEmail && email === developerAccountEmail),
     };
   } catch {
@@ -475,8 +479,8 @@ function roomPlayers(room) {
 
 function roomCosmetics(room) {
   return {
-    'PLAYER 1': { colour: room.host.account?.equippedTitleColour || 'classic', subtitle: room.host.account?.equippedSubtitle || '' },
-    'PLAYER 2': { colour: room.guest.account?.equippedTitleColour || 'classic', subtitle: room.guest.account?.equippedSubtitle || '' },
+    'PLAYER 1': { colour: room.host.account?.equippedTitleColour || 'classic', subtitle: room.host.account?.equippedSubtitle || '', hat: room.host.account?.equippedHat || '' },
+    'PLAYER 2': { colour: room.guest.account?.equippedTitleColour || 'classic', subtitle: room.guest.account?.equippedSubtitle || '', hat: room.guest.account?.equippedHat || '' },
   };
 }
 
@@ -886,11 +890,16 @@ const server = http.createServer(async (request, response) => {
       const current = playerProfilePayload(profile);
       const canEquipColour = category === 'colour' && (cosmeticId === 'classic' || current.owned_title_colours.includes(cosmeticId));
       const canEquipSubtitle = category === 'subtitle' && (cosmeticId === '' || current.owned_subtitles.includes(cosmeticId));
-      if (!canEquipColour && !canEquipSubtitle) {
+      // Hats are a free separate cosmetic category for now, so no crate or
+      // ownership check is involved until their reward system is designed.
+      const canEquipHat = category === 'hat' && ['', 'christmas_hat'].includes(cosmeticId);
+      if (!canEquipColour && !canEquipSubtitle && !canEquipHat) {
         sendHttp(response, 400, { message: 'YOU DO NOT OWN THAT COSMETIC' });
         return;
       }
-      const update = category === 'colour' ? { equipped_title_colour: cosmeticId } : { equipped_subtitle: cosmeticId };
+      const update = category === 'colour'
+        ? { equipped_title_colour: cosmeticId }
+        : (category === 'subtitle' ? { equipped_subtitle: cosmeticId } : { equipped_hat: cosmeticId });
       const updateResponse = await fetch(`${supabaseUrl}/rest/v1/player_profiles?id=eq.${encodeURIComponent(account.id)}`, {
         method: 'PATCH',
         headers: {
@@ -961,6 +970,7 @@ websocketServer.on('connection', (socket) => {
           coins: account.coins,
           equipped_title_colour: account.equippedTitleColour,
           equipped_subtitle: account.equippedSubtitle,
+          equipped_hat: account.equippedHat,
           is_developer: account.isDeveloper,
         },
       });
