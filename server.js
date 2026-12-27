@@ -92,11 +92,21 @@ const basicLootOdds = [
 const premiumLootOdds = [
   ['rare', 60], ['epic', 25], ['legendary', 10], ['mythic', 2],
 ];
+const hatCatalog = [
+  ['christmas_hat', 'Christmas Hat'], ['glasses', 'Glasses'],
+  ['pixel_sunglasses', 'Pixel Sunglasses'], ['red_glasses', 'Red Glasses'],
+  ['badminton_racket', 'Badminton Racket'], ['basketball', 'Basketball'],
+  ['football', 'Football'], ['rasta_cap', 'Rasta Cap'], ['mj_hat', 'MJ Hat'],
+  ['crown', 'Crown'], ['papaya', 'Papaya'], ['lego_brick', 'Lego Brick'],
+  ['rocket_car', 'Rocket League Car'],
+].map(([id, label]) => ({ type: 'hat', id, label }));
 const crateTypes = {
   colour_basic: { category: 'colour', name: 'BASIC COLOUR CRATE', cost: 500, odds: basicLootOdds },
   colour_premium: { category: 'colour', name: 'PREMIUM COLOUR CRATE', cost: 1000, odds: premiumLootOdds },
   title_basic: { category: 'subtitle', name: 'BASIC TITLE CRATE', cost: 500, odds: basicLootOdds },
   title_premium: { category: 'subtitle', name: 'PREMIUM TITLE CRATE', cost: 1000, odds: premiumLootOdds },
+  hat_basic: { category: 'hat', name: 'BASIC HAT CRATE', cost: 750, hatChance: 0.50 },
+  hat_premium: { category: 'hat', name: 'PREMIUM HAT CRATE', cost: 1500, hatChance: 0.65 },
 };
 const allCosmeticIds = {
   colours: [...new Set(Object.values(lootCatalog).flat().filter((item) => item.type === 'colour').map((item) => item.id))],
@@ -233,6 +243,7 @@ function playerProfilePayload(profile) {
     coins: Math.max(0, Number(profile?.coins || 0)),
     owned_title_colours: normaliseStringArray(profile?.owned_title_colours),
     owned_subtitles: normaliseStringArray(profile?.owned_subtitles),
+    owned_hats: normaliseStringArray(profile?.owned_hats),
     equipped_title_colour: String(profile?.equipped_title_colour || 'classic'),
     equipped_subtitle: String(profile?.equipped_subtitle || ''),
     equipped_hat: String(profile?.equipped_hat || ''),
@@ -241,7 +252,7 @@ function playerProfilePayload(profile) {
 
 async function getPlayerProfile(userId) {
   const response = await fetch(
-    `${supabaseUrl}/rest/v1/player_profiles?select=display_name,coins,owned_title_colours,owned_subtitles,equipped_title_colour,equipped_subtitle,equipped_hat&id=eq.${encodeURIComponent(userId)}&limit=1`,
+    `${supabaseUrl}/rest/v1/player_profiles?select=display_name,coins,owned_title_colours,owned_subtitles,owned_hats,equipped_title_colour,equipped_subtitle,equipped_hat&id=eq.${encodeURIComponent(userId)}&limit=1`,
     { headers: { apikey: supabaseServiceRoleKey, Authorization: `Bearer ${supabaseServiceRoleKey}` } },
   );
   if (!response.ok) throw new Error(await response.text());
@@ -250,6 +261,9 @@ async function getPlayerProfile(userId) {
 }
 
 function rollLootItem(crate) {
+  if (crate.category === 'hat') {
+    return Math.random() < crate.hatChance ? { ...hatCatalog[Math.floor(Math.random() * hatCatalog.length)] } : null;
+  }
   const roll = Math.random() * 100;
   let cursor = 0;
   let rarity = '';
@@ -684,10 +698,12 @@ const server = http.createServer(async (request, response) => {
         if (requestedOutcomeId === '__empty__') {
           item = null;
         } else {
-          const forcedMatch = Object.entries(lootCatalog)
+          const forcedMatch = crate.category === 'hat'
+            ? { item: hatCatalog.find((candidate) => candidate.id === requestedOutcomeId) }
+            : Object.entries(lootCatalog)
             .map(([rarity, candidates]) => ({ rarity, item: candidates.find((candidate) => candidate.id === requestedOutcomeId && candidate.type === crate.category) }))
             .find((match) => match.item);
-          if (!forcedMatch) {
+          if (!forcedMatch?.item) {
             sendHttp(response, 400, { message: 'THAT CREATOR OUTCOME IS NOT AVAILABLE FOR THIS CRATE' });
             return;
           }
@@ -696,10 +712,14 @@ const server = http.createServer(async (request, response) => {
       }
       const nextColours = [...current.owned_title_colours];
       const nextSubtitles = [...current.owned_subtitles];
-      const duplicate = Boolean(item && (item.type === 'colour' ? nextColours : nextSubtitles).includes(item.id));
+      const nextHats = [...current.owned_hats];
+      const duplicate = Boolean(item && (item.type === 'colour' ? nextColours : item.type === 'hat' ? nextHats : nextSubtitles).includes(item.id));
       if (item?.type === 'colour' && !duplicate) nextColours.push(item.id);
       if (item?.type === 'subtitle' && !duplicate) nextSubtitles.push(item.id);
-      const duplicateRefund = duplicate ? (crateType.endsWith('_premium') ? 350 : 150) : 0;
+      if (item?.type === 'hat' && !duplicate) nextHats.push(item.id);
+      const duplicateRefund = duplicate
+        ? (crate.category === 'hat' ? (crateType.endsWith('_premium') ? 500 : 300) : (crateType.endsWith('_premium') ? 350 : 150))
+        : 0;
       const nextCoins = current.coins - crate.cost + duplicateRefund;
       const updateResponse = await fetch(`${supabaseUrl}/rest/v1/player_profiles?id=eq.${encodeURIComponent(account.id)}`, {
         method: 'PATCH',
@@ -709,7 +729,7 @@ const server = http.createServer(async (request, response) => {
           'Content-Type': 'application/json',
           Prefer: 'return=minimal',
         },
-        body: JSON.stringify({ coins: nextCoins, owned_title_colours: nextColours, owned_subtitles: nextSubtitles }),
+        body: JSON.stringify({ coins: nextCoins, owned_title_colours: nextColours, owned_subtitles: nextSubtitles, owned_hats: nextHats }),
       });
       if (!updateResponse.ok) throw new Error(await updateResponse.text());
       sendHttp(response, 200, {
@@ -719,6 +739,7 @@ const server = http.createServer(async (request, response) => {
         result: item ? { ...item, status: duplicate ? 'duplicate' : 'item', refund: duplicateRefund } : { status: 'empty' },
         owned_title_colours: nextColours,
         owned_subtitles: nextSubtitles,
+        owned_hats: nextHats,
       });
     } catch (error) {
       console.error('Could not open loot box:', error.message || error);
@@ -843,11 +864,14 @@ const server = http.createServer(async (request, response) => {
         update = {
           owned_title_colours: allCosmeticIds.colours,
           owned_subtitles: allCosmeticIds.subtitles,
+          owned_hats: hatCatalog.map((item) => item.id),
         };
       } else if (operation === 'reset_collection') {
         update = {
           owned_title_colours: [],
           owned_subtitles: [],
+          owned_hats: [],
+          equipped_hat: '',
           equipped_title_colour: 'classic',
           equipped_subtitle: '',
         };
@@ -890,9 +914,7 @@ const server = http.createServer(async (request, response) => {
       const current = playerProfilePayload(profile);
       const canEquipColour = category === 'colour' && (cosmeticId === 'classic' || current.owned_title_colours.includes(cosmeticId));
       const canEquipSubtitle = category === 'subtitle' && (cosmeticId === '' || current.owned_subtitles.includes(cosmeticId));
-      // Hats are a free separate cosmetic category for now, so no crate or
-      // ownership check is involved until their reward system is designed.
-      const canEquipHat = category === 'hat' && ['', 'christmas_hat', 'glasses', 'pixel_sunglasses', 'red_glasses', 'badminton_racket', 'basketball', 'football', 'rasta_cap', 'mj_hat', 'crown', 'papaya', 'lego_brick', 'rocket_car'].includes(cosmeticId);
+      const canEquipHat = category === 'hat' && (cosmeticId === '' || (current.owned_hats.includes(cosmeticId) && hatCatalog.some((item) => item.id === cosmeticId)));
       if (!canEquipColour && !canEquipSubtitle && !canEquipHat) {
         sendHttp(response, 400, { message: 'YOU DO NOT OWN THAT COSMETIC' });
         return;
