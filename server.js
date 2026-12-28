@@ -1,4 +1,5 @@
 const http = require('http');
+const { randomUUID } = require('crypto');
 const { WebSocketServer } = require('ws');
 
 const port = Number(process.env.PORT || 8080);
@@ -623,6 +624,10 @@ const server = http.createServer(async (request, response) => {
     }
     return;
   }
+  if (request.method === 'GET' && path === '/capabilities') {
+    sendHttp(response, 200, { boss_reward_claims: 1 });
+    return;
+  }
   if (request.method === 'POST' && path === '/boss/reward') {
     const authorization = String(request.headers.authorization || '');
     const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
@@ -632,34 +637,26 @@ const server = http.createServer(async (request, response) => {
       return;
     }
     try {
-      const profile = await getPlayerProfile(account.id);
-      if (!profile) throw new Error('PROFILE NOT FOUND');
-      const current = playerProfilePayload(profile);
-      // The title doubles as the permanent first-clear marker. Repeat clears
-      // still reward coins, but at the smaller repeat-clear amount.
-      const rewardTitle = 'menace_slayer';
-      const titleUnlocked = !current.owned_subtitles.includes(rewardTitle);
-      const rewardCoins = titleUnlocked ? 25000 : 2500;
-      const nextSubtitles = titleUnlocked ? [...current.owned_subtitles, rewardTitle] : current.owned_subtitles;
-      const nextCoins = Math.min(2000000000, current.coins + rewardCoins);
-      const updateResponse = await fetch(`${supabaseUrl}/rest/v1/player_profiles?id=eq.${encodeURIComponent(account.id)}`, {
-        method: 'PATCH',
+      const payload = await readRequestJson(request);
+      // Legacy clients send no ID. Updated clients keep one per victory so
+      // resending the same claim after a lost response never pays twice.
+      const claimId = String(payload.claim_id || randomUUID().replace(/-/g, '')).toLowerCase();
+      if (!/^[0-9a-f]{32}$/.test(claimId)) {
+        sendHttp(response, 400, { message: 'INVALID BOSS REWARD CLAIM' });
+        return;
+      }
+      const updateResponse = await fetch(`${supabaseUrl}/rest/v1/rpc/claim_boss_reward`, {
+        method: 'POST',
         headers: {
           apikey: supabaseServiceRoleKey,
           Authorization: `Bearer ${supabaseServiceRoleKey}`,
           'Content-Type': 'application/json',
-          Prefer: 'return=minimal',
         },
-        body: JSON.stringify({ coins: nextCoins, owned_subtitles: nextSubtitles }),
+        body: JSON.stringify({ p_user_id: account.id, p_claim_id: claimId }),
       });
       if (!updateResponse.ok) throw new Error(await updateResponse.text());
-      sendHttp(response, 200, {
-        ...current,
-        coins: nextCoins,
-        owned_subtitles: nextSubtitles,
-        reward_coins: rewardCoins,
-        title_unlocked: titleUnlocked,
-      });
+      const result = await updateResponse.json();
+      sendHttp(response, 200, { ...result, claim_id: claimId });
     } catch (error) {
       console.error('Could not save boss reward:', error.message || error);
       sendHttp(response, 503, { message: 'COULD NOT SAVE BOSS REWARD. TRY AGAIN SOON.' });
@@ -751,9 +748,13 @@ const server = http.createServer(async (request, response) => {
     const authorization = String(request.headers.authorization || '');
     const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
     const account = await verifyAccessToken(accessToken);
+    if (!account) {
+      sendHttp(response, 401, { message: 'ACCOUNT SESSION EXPIRED' });
+      return;
+    }
     // This check happens on the server, so editing the game files cannot give
     // another player coins. The approved email must also own The creator name.
-    if (!account || !account.isDeveloper || account.displayName.toLowerCase() !== 'the creator') {
+    if (!account.isDeveloper || account.displayName.toLowerCase() !== 'the creator') {
       sendHttp(response, 403, { message: 'CREATOR ACCESS REQUIRED' });
       return;
     }
@@ -790,9 +791,13 @@ const server = http.createServer(async (request, response) => {
     const authorization = String(request.headers.authorization || '');
     const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
     const account = await verifyAccessToken(accessToken);
+    if (!account) {
+      sendHttp(response, 401, { message: 'ACCOUNT SESSION EXPIRED' });
+      return;
+    }
     // Never trust the game client with creator permissions. This is checked
     // against the verified Supabase account before another profile is changed.
-    if (!account || !account.isDeveloper || account.displayName.toLowerCase() !== 'the creator') {
+    if (!account.isDeveloper || account.displayName.toLowerCase() !== 'the creator') {
       sendHttp(response, 403, { message: 'CREATOR ACCESS REQUIRED' });
       return;
     }
@@ -847,9 +852,13 @@ const server = http.createServer(async (request, response) => {
     const authorization = String(request.headers.authorization || '');
     const accessToken = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
     const account = await verifyAccessToken(accessToken);
+    if (!account) {
+      sendHttp(response, 401, { message: 'ACCOUNT SESSION EXPIRED' });
+      return;
+    }
     // Kept server-side: only the approved The creator account can alter a
     // collection outside the normal crate system.
-    if (!account || !account.isDeveloper || account.displayName.toLowerCase() !== 'the creator') {
+    if (!account.isDeveloper || account.displayName.toLowerCase() !== 'the creator') {
       sendHttp(response, 403, { message: 'CREATOR ACCESS REQUIRED' });
       return;
     }
